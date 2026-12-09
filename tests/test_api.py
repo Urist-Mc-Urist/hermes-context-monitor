@@ -187,6 +187,23 @@ def test_clear_wipes(api):
     assert store.stats()["requests"] == 0
 
 
+def test_clear_wipes_via_body(api):
+    module, store = api
+    store.insert(sample_record())
+    payload = module.clear(None, {"confirm": "wipe"})
+    assert payload["cleared"] is True
+    assert store.stats()["requests"] == 0
+
+
+def test_clear_body_wrong_value_fails(api):
+    module, store = api
+    store.insert(sample_record())
+    with pytest.raises(module.HTTPException) as excinfo:
+        module.clear(None, {"confirm": "yes"})
+    assert excinfo.value.status_code == 400
+    assert store.stats()["requests"] == 1
+
+
 def test_clear_header_contract():
     module = load_api()
     assert module.CLEAR_CONFIRM_HEADER == "x-context-monitor-confirm"

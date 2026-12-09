@@ -1,0 +1,5 @@
+{
+  "name": "ctxmon-desktop-harness",
+  "private": true,
+  "type": "module"
+}

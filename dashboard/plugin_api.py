@@ -6,7 +6,8 @@ field (hermes_cli/web_server_dashboard.py:621,657). The plugin is api-only:
 the desktop half carries the interface, the dashboard web UI stays unbuilt.
 
 Reads are read-only. The only write paths are capture itself, in the agent
-process, and the explicit /clear gesture behind a confirmation header.
+process, and the explicit /clear gesture behind a confirmation header or a
+confirmation body field.
 
 The core imports this file standalone, not as part of the plugin package.
 The plugin package loads by path below, the hermes-mobile-app-connector
@@ -26,7 +27,7 @@ import time
 from pathlib import Path
 
 try:
-    from fastapi import (APIRouter, Depends, Header, HTTPException, Query,
+    from fastapi import (APIRouter, Body, Depends, Header, HTTPException, Query,
                          WebSocket, WebSocketDisconnect)
 except Exception:  # Tests and hosts without the dashboard stack.
     class APIRouter:  # type: ignore
@@ -55,6 +56,9 @@ except Exception:  # Tests and hosts without the dashboard stack.
         return default
 
     def Header(default=None, **_kwargs):  # type: ignore
+        return default
+
+    def Body(default=None, **_kwargs):  # type: ignore
         return default
 
     class WebSocket:  # type: ignore
@@ -253,13 +257,20 @@ def diff(left: str = Query(None), right: str = Query(None)):
 
 
 @router.post("/clear")
-def clear(x_context_monitor_confirm: str = Header(None)):
+def clear(x_context_monitor_confirm: str = Header(None),
+          body: dict = Body(None)):
+    """Wipe the store. The desktop bridge cannot set headers (PluginRestOptions
+    carries no header field), so a confirmation body field works too."""
     confirm = (x_context_monitor_confirm or "").strip().lower()
+    if not confirm and isinstance(body, dict):
+        confirm = str(body.get("confirm") or "").strip().lower()
     if confirm != CLEAR_CONFIRM_VALUE:
         raise HTTPException(
             status_code=400,
-            detail="Send the %s: %s header to confirm the wipe."
-                   % (CLEAR_CONFIRM_HEADER, CLEAR_CONFIRM_VALUE))
+            detail="Confirm the wipe with the %s: %s header, or a JSON body "
+                   'of {"confirm": "%s"}.'
+                   % (CLEAR_CONFIRM_HEADER, CLEAR_CONFIRM_VALUE,
+                      CLEAR_CONFIRM_VALUE))
     store = _open_store()
     store.clear()
     return {"cleared": True, "at": time.time()}
@@ -368,11 +379,21 @@ def diff_records(left, right):
     }
 
 
+def _tool_name(tool):
+    if not isinstance(tool, dict):
+        return ""
+    name = tool.get("name")
+    if not name and isinstance(tool.get("function"), dict):
+        name = tool["function"].get("name")
+    return str(name) if name else ""
+
+
 def _tool_names(tools):
     names = []
     for tool in tools:
-        if isinstance(tool, dict) and tool.get("name"):
-            names.append(str(tool["name"]))
+        name = _tool_name(tool)
+        if name:
+            names.append(name)
     return names
 
 

@@ -192,9 +192,11 @@ the interface.
 | `/clear` | POST | Wipe stored data behind a confirmation header and a UI dialog |
 
 Reads are read-only. The only write paths are capture itself and explicit
-clear. The `/clear` route requires a custom confirmation header. A custom
-header forces a CORS preflight, and the trusted-origin middleware refuses
-cross-origin. The UI adds a confirmation dialog before sending.
+clear. The `/clear` route requires a confirmation: a custom header, or a JSON
+body field `{"confirm": "wipe"}`. The desktop bridge carries no header field,
+so the body form is what the UI sends. Direct HTTP clients can still use the
+header, which forces a CORS preflight the trusted-origin middleware refuses
+for cross-origin. The UI adds a confirmation dialog before sending.
 
 Profile scoping follows the hermes-memory-ui pattern: a try/except import of
 `_config_profile_scope` that fails closed with HTTP 501 on an explicit profile
@@ -217,7 +219,7 @@ Views are tabs inside the page:
 1. Timeline. Turns of the focused session, each expandable into its attempts.
 2. Sections. The classified system prompt with char counts and estimated
    tokens per section, expandable raw text.
-3. Tools. A table of name, toolset, description size, parameter count, with
+3. Tools. A table of name, description size, parameter count, with
    expandable schema JSON.
 4. Messages. A role-ordered list with sizes and tool-call counts, expandable
    content.
@@ -453,6 +455,18 @@ registers the hooks.
 Delta 2026-12-09, wave 2: the Configuration table now lists the flat leaf
 keys that plugin.yaml and the round 2 decision settled on. The first draft
 carried dotted paths. No other direction change.
+
+Delta 2026-12-09, wave 3: `/clear` accepts a JSON body confirmation in
+addition to the header. The desktop bridge's `PluginRestOptions` carries no
+header field, so the header alone is unreachable from the UI. The header stays
+for direct HTTP clients. The wave 3 SDK read also surfaced a note for wave 5:
+the host bridge buffers API streams, so the `/events` socket may not push
+through the forwarding path. Polling remains the floor either way.
+
+Delta 2026-12-09, wave 3, second item: the Tools view drops the toolset
+column. The captured tool payload carries name, description, and parameters
+only; no toolset field exists in the hook data. The view shows name,
+description size, parameter count, and the expandable schema.
 
 ## Implementation waves
 
