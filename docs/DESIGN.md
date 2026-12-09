@@ -232,6 +232,8 @@ Views are tabs inside the page:
    prompt change note with cache impact.
 7. Search. Query across retained content.
 
+Superseded by the wave 8 delta below: the page is a single scroll, no tabs.
+
 Data access uses `ctx.rest` with the app's React Query client. A
 `refetchInterval` of 5s applies while the focused session is busy, 30s
 otherwise. `ctx.socket` push invalidates the focused view on capture. The
@@ -499,6 +501,21 @@ Two corners stay documented instead of fixed: a cap smaller than the sections
 column stores above the cap, and a cap below the empty-payload floor stores
 at the floor.
 
+Delta 2026-12-09, wave 8: operator UI feedback reshaped the desktop page, and
+this delta overrides the tab list and the session-browser fallback above. The
+page is a single scroll. The seven tabs are gone. Sections stack as
+collapsible blocks: attempts, system prompt sections, tools sent, messages,
+the diff between attempts, the raw capture, and search. The header keeps the
+right edge clear because the window controls sit there. The page opens on the
+last active captured session. Picking a session from the header selector pins
+it, and a "Follow last active" link releases the pin. Session selection shows
+the conversation title when the host exposes one through
+`host.listPersistedSessions`, with the session id as the secondary label. A
+"Sent to the model" row answers what is sent: tool count with the first three
+names, message count, prompt size, and the host token estimate. The live strip
+is one line naming the focused session it describes, and its categories
+collapse. Hover styling applies only to clickable rows.
+
 ## Implementation waves
 
 | Wave | Content | Gate |
@@ -511,6 +528,7 @@ at the floor.
 | 5 | Live verification on this machine | DB shows live captures, mapping measurements (a)-(c) recorded, live latency measured, logs clean |
 | 6 | Final review fixes: storage caps, redaction scope, FTS dedupe, docs | pytest green, validate green, docslop green |
 | 7 | Round 4 fixes: sections cap reservation, search dedupe, tuple redaction | pytest green, validate green, docslop green |
+| 8 | UI redesign: single page, session titles, at-a-glance summary | harness green, validate green, docslop green |
 
 The desktop surface lint runs inside `hermes plugins validate`
 (`hermes_cli/plugin_validate_desktop.py`), so wave 3 runs the same command as

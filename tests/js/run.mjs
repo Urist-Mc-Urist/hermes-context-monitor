@@ -3,7 +3,8 @@
 // Runs desktop/plugin.js (copied here by tests/test_desktop_js.py) against
 // stub @hermes/plugin-sdk and react packages in tests/js/node_modules.
 // Checks: registration shape, palette navigation, pure logic, session
-// mapping, shallow page renders, status chip, and the socket accelerator.
+// mapping, title mapping, the at-a-glance summary, shallow page renders,
+// the live strip, status chip, and the socket accelerator.
 //
 // Usage: node tests/js/run.mjs   (exit 0 and a final "OK <n>" on success)
 
@@ -175,6 +176,44 @@ check('usagePercent fallback', () => {
   assert.strictEqual(t.usagePercent(null), null);
 });
 
+check('title mapping from persisted sessions', () => {
+  const t = __test;
+  const map = t.titleMap({ sessions: [{ id: SID, title: 'My conversation' }, { id: CHILD_SID }, { title: 'no id' }] });
+  assert.deepStrictEqual(map, { [SID]: 'My conversation' });
+  assert.strictEqual(t.titleFor(map, SID), 'My conversation');
+  // Suffix match on the last id segment.
+  assert.strictEqual(t.titleFor(map, 'runtime_4a0d97'), 'My conversation');
+  assert.strictEqual(t.titleFor(map, 'nope'), null);
+  assert.strictEqual(t.titleFor(null, SID), null);
+  assert.strictEqual(t.titleFor(map, null), null);
+  assert.deepStrictEqual(t.titleMap(null), {});
+  assert.deepStrictEqual(t.titleMap({ sessions: [] }), {});
+  const children = t.childMap({ links: [{ parent_session_id: SID, child_session_id: CHILD_SID }] });
+  assert.deepStrictEqual(children, { [CHILD_SID]: SID });
+  assert.deepStrictEqual(t.childMap(null), {});
+});
+
+check('SentSummary answers what is sent at a glance', () => {
+  const t = __test;
+  assert(JSON.stringify(t.SentSummary({ detail: null })).indexOf('Loading capture') >= 0, 'loading state missing');
+  const text = JSON.stringify(t.SentSummary({
+    detail: {
+      tools: [{ name: 'terminal' }, { name: 'read_file' }],
+      messages: [{ role: 'user', content: 'hi' }],
+      system_prompt: 'x'.repeat(100),
+      approx_input_tokens: 4321,
+      model: 'test-model',
+      started_at: 10.0,
+      status: 'ok',
+    },
+  }));
+  assert(text.indexOf('Sent to the model') >= 0, 'label missing');
+  assert(text.indexOf('2 tools (terminal, read_file)') >= 0, 'tool names missing');
+  assert(text.indexOf('1 message') >= 0, 'message count missing');
+  assert(text.indexOf('4.3k tok input') >= 0, 'host token estimate missing');
+  assert(text.indexOf('test-model') >= 0, 'model missing');
+});
+
 // -- shallow page renders ------------------------------------------------------
 
 const sessionsData = {
@@ -185,18 +224,36 @@ const sessionsData = {
   links: [{ parent_session_id: SID, child_session_id: CHILD_SID }],
 };
 
-check('page renders with a resolved session', () => {
+check('page renders the single page for the last active session', () => {
   host.state.focusedSessionId.set(SID);
+  host.state.focusedSessionProfile.set('default');
   globalThis.__CTXMON_QUERIES = {
     'hermes-context-monitor:health': {
       data: { capture_enabled: true, redact_enabled: true, version: '0.1.0', store: { requests: 2, payload_bytes: 100 } },
       error: null,
     },
     'hermes-context-monitor:sessions': { data: sessionsData, error: null },
+    'hermes-context-monitor:titles:default': {
+      data: { sessions: [{ id: SID, title: 'My conversation' }] },
+      error: null,
+    },
     ['hermes-context-monitor:turns:' + SID]: {
       data: { session_id: SID, turns: [
         { api_request_id: 'r1', turn_id: 't1', api_call_count: 1, retry_count: 0, status: 'ok', started_at: 10.0, model: 'test-model' },
       ] },
+      error: null,
+    },
+    'hermes-context-monitor:request:r1': {
+      data: {
+        tools: [{ name: 'terminal' }],
+        messages: [{ role: 'user', content: 'hi' }],
+        system_prompt: 'x'.repeat(100),
+        approx_input_tokens: 4321,
+        model: 'test-model',
+        started_at: 10.0,
+        status: 'ok',
+        sections: [{ label: 'identity', start: 0, end: 50, text: 'x' }],
+      },
       error: null,
     },
     ['hermes-context-monitor:breakdown:' + SID]: {
@@ -213,14 +270,35 @@ check('page renders with a resolved session', () => {
   const tree = __test.ContextMonitorPage();
   const text = JSON.stringify(tree);
   assert(text.indexOf('Context Monitor') >= 0, 'header missing');
-  assert(text.indexOf('Captured requests') >= 0, 'captures section missing');
-  assert(text.indexOf(SID) >= 0, 'session id missing');
-  assert(text.indexOf('test-model') >= 0, 'model missing');
-  assert(text.indexOf('System prompt') >= 0, 'breakdown category missing');
-  assert(text.indexOf('Timeline') >= 0, 'tab bar missing');
+  assert(text.indexOf('My conversation') >= 0, 'session title missing');
+  assert(text.indexOf(SID) >= 0, 'session id missing as secondary label');
+  // The detail record reaches the summary and blocks as props. Block titles
+  // render inside the block components, checked in the blocks test below.
+  assert(text.indexOf('terminal') >= 0, 'detail record missing from blocks');
+  assert(text.indexOf('SegmentedControl') < 0, 'tab control must be gone');
 });
 
-check('page renders the session browser when nothing matches', () => {
+check('detail blocks render titles and counts', () => {
+  const t = __test;
+  const detail = {
+    sections: [{ label: 'identity', start: 0, end: 100, text: 'x' }],
+    tools: [{ name: 'terminal', description: 'd', parameters: { properties: { a: {} } } }],
+    messages: [{ role: 'user', content: 'hi' }],
+  };
+  const sections = JSON.stringify(t.SectionsBlock({ detail: detail }));
+  assert(sections.indexOf('System prompt sections') >= 0, 'sections title missing');
+  assert(sections.indexOf('1 sections') >= 0, 'sections count missing');
+  const tools = JSON.stringify(t.ToolsBlock({ detail: detail }));
+  assert(tools.indexOf('Tools sent') >= 0, 'tools title missing');
+  assert(tools.indexOf('terminal') >= 0, 'tool name missing');
+  const messages = JSON.stringify(t.MessagesBlock({ detail: detail }));
+  assert(messages.indexOf('Messages') >= 0, 'messages title missing');
+  const raw = JSON.stringify(t.RawBlock({ detail: detail }));
+  assert(raw.indexOf('Raw capture') >= 0, 'raw title missing');
+  assert.strictEqual(t.DiffBlock({ attempts: [{ api_request_id: 'r1' }] }), null, 'diff hides below two attempts');
+});
+
+check('page defaults to the last active session when focus does not match', () => {
   host.state.focusedSessionId.set('nomatch_session');
   globalThis.__CTXMON_QUERIES = {
     'hermes-context-monitor:health': {
@@ -228,11 +306,31 @@ check('page renders the session browser when nothing matches', () => {
       error: null,
     },
     'hermes-context-monitor:sessions': { data: sessionsData, error: null },
+    ['hermes-context-monitor:turns:' + SID]: {
+      data: { session_id: SID, turns: [
+        { api_request_id: 'r1', turn_id: 't1', api_call_count: 1, retry_count: 0, status: 'ok', started_at: 10.0, model: 'test-model' },
+      ] },
+      error: null,
+    },
+    'hermes-context-monitor:request:r1': {
+      data: {
+        tools: [{ name: 'terminal' }],
+        messages: [{ role: 'user', content: 'hi' }],
+        system_prompt: 'x'.repeat(100),
+        approx_input_tokens: 4321,
+        model: 'test-model',
+        started_at: 10.0,
+        status: 'ok',
+      },
+      error: null,
+    },
   };
   const tree = __test.ContextMonitorPage();
   const text = JSON.stringify(tree);
-  assert(text.indexOf('Captured sessions') >= 0, 'browser section missing');
-  assert(text.indexOf(CHILD_SID) >= 0, 'child session missing');
+  // sessionsData lists SID first (last_activity DESC): it is the default pick.
+  assert(text.indexOf(SID) >= 0, 'last active session missing');
+  assert(text.indexOf('terminal') >= 0, 'default session detail missing');
+  assert(text.indexOf('Captured sessions') < 0, 'old session browser must be gone');
 });
 
 check('page renders notices for a disabled backend', () => {
@@ -246,16 +344,19 @@ check('page renders notices for a disabled backend', () => {
   assert(text.indexOf('backend unavailable') >= 0, 'backend notice missing');
 });
 
-check('breakdown panel degrades to a notice', () => {
-  const empty = __test.BreakdownPanel({ breakdown: undefined, usage: null });
-  assert(JSON.stringify(empty).indexOf('No live context numbers yet') >= 0, 'empty notice missing');
-  const full = __test.BreakdownPanel({
+check('live strip degrades to one caption line', () => {
+  const empty = __test.LiveStrip({ breakdown: undefined, usage: null, sessionLabel: null });
+  assert(JSON.stringify(empty).indexOf('no live numbers yet') >= 0, 'empty caption missing');
+  const full = __test.LiveStrip({
     breakdown: { categories: [{ id: 'sys', label: 'System prompt', tokens: 1200 }], context_used: 4000, context_max: 20000, context_percent: 20, model: 'm' },
     usage: null,
+    sessionLabel: 'My conversation',
   });
   const fullText = JSON.stringify(full);
-  assert(fullText.indexOf('System prompt') >= 0, 'category missing');
+  assert(fullText.indexOf('Live context') >= 0, 'strip title missing');
+  assert(fullText.indexOf('focused: My conversation') >= 0, 'session reference missing');
   assert(fullText.indexOf('4k') >= 0, 'used tokens missing');
+  assert(fullText.indexOf('System prompt') >= 0, 'category missing');
 });
 
 // -- status chip ---------------------------------------------------------------
