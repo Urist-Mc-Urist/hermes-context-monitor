@@ -5,8 +5,10 @@ turn: the full system prompt, every tool schema, every message, with per-section
 token accounting. Capture runs through the public observer hooks, storage stays
 on the local machine, and the UI is native to the desktop app.
 
-Status: design phase. See `docs/DESIGN.md` for the full design, and
-`docs/SUBMISSION.md` (once written) for the marketplace submission steps.
+Status: implemented. Capture backend, dashboard API, and desktop UI are built
+and gated. See `docs/DESIGN.md` for the design and `docs/SUBMISSION.md` for
+the marketplace submission steps. The catalog entry lives at
+`catalog/context-monitor.yaml`.
 
 ## Features
 
@@ -24,6 +26,10 @@ Local storage only. This plugin makes no network calls. Telemetry stays off.
 Credential access stays out. Stored content passes a pattern redaction pass
 by default. Retention caps bound disk growth, and a clear action is one user
 gesture. See docs/DESIGN.md.
+
+Disclosure: reads and stores conversation content, system prompts, tool
+schemas, model and provider metadata, and session ids locally. No external
+services, no credentials, no shell, no self-updater.
 
 ## Install
 

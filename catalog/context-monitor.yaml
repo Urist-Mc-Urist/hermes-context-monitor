@@ -1,0 +1,28 @@
+name: context-monitor
+repo: https://github.com/Urist-Mc-Urist/hermes-context-monitor
+sha: 31724170232367551d146813a881c22d51947170
+subdir: ""
+title: Context Monitor
+description: 'Desktop context monitor: shows exactly what each turn sent to the model. Timeline of attempts,
+  classified system prompt sections with char counts and estimated tokens, tool schemas, messages, diffs
+  between attempts, and full-text search over retained captures. A status bar chip shows live context use.
+  Reads and stores conversation content, system prompts, tool schemas, model and provider metadata, and
+  session ids locally. No external services, no credentials, no shell, no self-updater.'
+maintainer: Urist-Mc-Urist
+tier: community
+category: desktop
+requires_hermes: ">=1.0.0"
+version: "0.1.0"
+platforms: []
+capabilities:
+  provides_tools: []
+  provides_hooks:
+    - pre_api_request
+    - post_api_request
+    - api_request_error
+    - pre_auxiliary_call
+    - post_auxiliary_call
+    - subagent_start
+    - subagent_stop
+  provides_middleware: []
+  requires_env: []
