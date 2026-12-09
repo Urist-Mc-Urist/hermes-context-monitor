@@ -2,9 +2,9 @@
 
 Context Monitor shows exactly what Hermes sends to the model on every turn.
 The desktop app reports token estimates per category today. It does not show
-the content behind those numbers. This plugin captures every provider request,
-stores it on the local machine, and renders the full payload in a native
-desktop view.
+the content behind those numbers. This plugin captures every provider request
+across the main loop, retries, auxiliary calls, and child agents, stores it
+on the local machine, and renders the full payload in a native desktop view.
 
 The deliverable is one plugin package with two halves: a Python capture
 backend and a Desktop UI half. It changes no core code and makes no network
@@ -12,37 +12,43 @@ calls.
 
 ## Problem
 
-The built-in context gauge reports category token counts: system prompt,
-skills, tools, messages, memory. The numbers come from
-`agent/context_breakdown.py` and the `session.context_breakdown` RPC. A user
-who asks what exactly sits in the system prompt, or which tools carry which
-schemas, gets no answer inside the app.
+The built-in context gauge reports token counts for eight categories:
+`system_prompt`, `tool_definitions`, `rules`, `skills`, `mcp`,
+`subagent_definitions`, `memory`, `conversation`
+(`agent/context_breakdown.py:38-47`). A user who asks what exactly sits in
+the system prompt, or which tools carry which schemas, gets no answer inside
+the app.
 
 Sources that already exist and why each one fails to answer the question:
 
 | Source | Holds | Why it does not answer |
 |---|---|---|
 | `session.context_breakdown` RPC | Category token estimates, context-file manifest, cache window | Numbers only, no content |
-| `~/.hermes/sessions/*.jsonl` transcripts | Persisted conversation messages | No per-attempt system prompt, no tool schemas |
-| `~/.hermes/sessions/request_dump_*.json` | Full request bodies | Written only on retry exhaustion or with `HERMES_DUMP_REQUESTS` set. Carries auth headers. Offers no query surface |
+| `~/.hermes/sessions/*.jsonl` transcripts | Rescue divert written when state.db is replaced under a live process | Conversation messages only, no per-attempt system prompt, no tool schemas |
+| `~/.hermes/sessions/request_dump_*.json` | Full request bodies | Written on retry exhaustion, a non-retryable client error, or `HERMES_DUMP_REQUESTS`. Carries a masked Authorization header, run through redact_structured before writing. Offers no query surface |
+
+The primary transcript store is `state.db` (SQLite). Dump trigger sites:
+`agent/turn_recovery.py:1029,1262` and `agent/turn_api_request.py:213`.
 
 ## Ground truth
 
 Facts measured against the local hermes-agent checkout, v1.0.0, commit
-2e0157dd9307. Paths are repo-relative. A future Hermes release can move any
-line below. The design re-verifies each citation before the pin.
+2e0157dd9307. Paths are repo-relative. Every citation was re-verified in the
+round 1 review, 2026-12-09. A future Hermes release can move any line. The
+release pin re-verifies before it ships.
 
 | Fact | Evidence |
 |---|---|
-| `pre_api_request` fires before every provider attempt, carrying raw `request_messages`, `system_prompt`, `conversation_history`, counts, and correlation ids | `agent/turn_api_request.py:85-110` |
+| `pre_api_request` fires before every main-loop provider attempt, carrying raw `request_messages`, `system_prompt`, `conversation_history`, counts, and correlation ids | `agent/turn_api_request.py:71-110` |
+| Auxiliary attempts divert earlier through `begin_loop_aux_attempt` and report through the auxiliary hooks | `agent/turn_api_request.py:71-72`, `hermes_cli/auxiliary_hooks.py:283-297` |
 | The sanitized `request` body covers the full provider payload minus `timeout` and `http_client` | `agent/api_request_hooks.py:134-140` |
-| Sanitizer caps: 50,000 chars default via `HERMES_PLUGIN_PAYLOAD_MAX_CHARS`, strings 8,000 then 1,000, sequences 200 then 50, sensitive keys redacted | `agent/api_request_hooks.py:52-57,117-132` |
+| Sanitizer caps: 50,000 chars default via `HERMES_PLUGIN_PAYLOAD_MAX_CHARS`, strings 8,000 then 1,000, sequences 200 then 50, sensitive keys redacted | `agent/api_request_hooks.py:15,52-57,59-64,67-70,95,117-132` |
 | Raw `request_messages` and `system_prompt` hook fields are uncapped passthroughs | `agent/turn_api_request.py:81-82,100-101` |
 | `post_api_request` carries provider-exact `usage`, `finish_reason`, `api_duration` | `website/docs/developer-guide/observer-hooks.md:152-159` |
 | `api_request_error` carries status, retry fields, an error dict, and the failed request | `observer-hooks.md:161-169` |
 | Auxiliary calls report through `pre_auxiliary_call` and `post_auxiliary_call` with `aux_task` | `observer-hooks.md:140-141` |
-| `subagent_start` and `subagent_stop` carry parent and child session and task ids | `observer-hooks.md:277-293` |
-| Hook callbacks are fail-open, and payload construction is gated on `has_hook` | `observer-hooks.md:54-56,316-319` |
+| `subagent_start` and `subagent_stop` carry parent and child session, turn, and subagent ids | `observer-hooks.md:277-293` |
+| Hook callbacks are fail-open. Payload construction runs when a plugin or a first-party observer registers the hooks | `observer-hooks.md:54-56,316-319`, `hermes_cli/observability/relay_shared_metrics.py:1502-1509` |
 | `session.context_breakdown` returns categories, context files, and the cache window | `tui_gateway/contracts/sessions.py:565-585` |
 | The desktop gauge renders that breakdown today | `apps/desktop/src/app/shell/context-usage-panel.tsx:27-43` |
 | The system prompt assembles in three tiers: stable, context, volatile | `website/docs/developer-guide/prompt-assembly.md:29-35` |
@@ -57,10 +63,11 @@ Capture runs through the observer hooks. Four reasons carry the choice.
    out.
 2. Exactness. `request_messages` and `system_prompt` arrive raw and uncapped.
    The sanitized body adds the tools array and the full kwargs.
-3. Coverage. Every attempt fires the hooks: main loop, retries, fallbacks,
+3. Coverage. Every attempt fires hooks: main loop, retries, fallbacks,
    auxiliary calls, and child agents.
-4. Cost control. Payload construction happens only when a plugin registers
-   the hooks. A disabled plugin costs nothing.
+4. Cost control. Payload construction runs only while a plugin or a
+   first-party observer registers the hooks. A disabled plugin stays off the
+   hot path.
 
 The breakdown RPC stays as a complement. It gives live category numbers for
 the focused session without capture, so the page is useful before the first
@@ -75,12 +82,14 @@ hermes-context-monitor/
 ├── plugin.yaml              # manifest: name, version, requires_hermes, config_schema
 ├── __init__.py              # register(ctx): hooks, storage wiring, shutdown
 ├── context_monitor/
+│   ├── __init__.py          # makes the subpackage importable
 │   ├── capture.py           # hook callbacks: build records, enqueue
 │   ├── store.py             # SQLite ring, pruning, queries
 │   ├── sections.py          # system prompt section classification
 │   ├── redact.py            # pattern redaction over stored content
 │   └── config.py            # defaults, config_schema binding
 ├── dashboard/
+│   ├── manifest.json        # dashboard manifest: name, label, icon, version, tab, entry, css, api
 │   └── plugin_api.py        # FastAPI router: REST reads, socket push
 ├── desktop/
 │   └── plugin.js            # Desktop UI half, plain ESM
@@ -90,10 +99,18 @@ hermes-context-monitor/
     └── context-monitor.yaml # prepared catalog entry, submission artifact
 ```
 
-The plugin directory is not guaranteed on `sys.path` when Hermes loads
-`__init__.py` by file path. Wave 1 verifies the import mechanism with
-`hermes plugins doctor` and adds an explicit path insert in `__init__.py` if
-needed.
+### Import mechanism
+
+Measured, resolved. The loader builds the plugin module with
+`spec_from_file_location` and `submodule_search_locations` pointing at the
+plugin dir (`hermes_cli/plugins_loader.py:918-920`). So `__init__.py` uses
+relative imports: `from .context_monitor import capture`.
+
+The dashboard backend imports standalone through `import_user_code`
+(`hermes_cli/plugin_isolation.py:260`), outside the package. Absolute imports
+of the subpackage therefore fail inside `plugin_api.py`. It loads sibling
+modules by path with a `_load_sibling` helper, the pattern
+hermes-mobile-app-connector uses (`dashboard/plugin_api.py:12-16`).
 
 ### Capture pipeline
 
@@ -117,20 +134,30 @@ worker thread: queue -> store write (SQLite) -> socket broadcast
 
 ### Storage
 
-- SQLite in the plugin data dir via `plugin_db()`. The dir survives
-  `hermes plugins update` and follows the active agent.
+- SQLite in the plugin data dir via `plugin_db()`
+  (`plugins/plugin_storage.py`). The dir survives `hermes plugins update` and
+  follows the active profile. Re-resolve the connection after a profile
+  switch. A deleted or renamed profile raises FileNotFoundError.
 - Tables: `requests` for identity, counts, timing, outcome, and the payload
-  blob; `sessions` as a derived index; an FTS5 index on message content when
-  the build supports it, a LIKE fallback otherwise.
+  blob; `sessions` as a derived index; an FTS5 index on message content.
+- The bundled build measured FTS5 available, sqlite 3.53.1. A LIKE fallback
+  guards non-bundled builds.
 - Retention prunes on write. Defaults keep 500 requests or 7 days, whichever
-  binds first. One request stores at most 1 MiB. Larger payloads store
-  truncated with a `truncated` flag.
+  binds first. `store.max_total_bytes` caps stored payload bytes at 500 MiB,
+  pruned oldest-first. One request stores at most 1 MiB. Larger payloads
+  store truncated with a `truncated` flag.
+- The FTS index duplicates message text, and WAL adds transient files. Total
+  disk use can exceed the payload cap by the index share.
 - WAL mode. One writer thread. Readers use short-lived connections.
 
 ### Backend API
 
 `dashboard/plugin_api.py` exposes an APIRouter mounted at
-`/api/plugins/hermes-context-monitor`.
+`/api/plugins/hermes-context-monitor`. The dashboard scanner mounts a backend
+only when `dashboard/manifest.json` declares an `api` field
+(`hermes_cli/web_server_dashboard.py:621,657`). The mount also requires the
+plugin on the `plugins.enabled` allow-list. The manifest carries name, label,
+icon, version, tab, entry, css, and api, following the hermes-memory-ui shape.
 
 | Route | Method | Purpose |
 |---|---|---|
@@ -140,13 +167,15 @@ worker thread: queue -> store write (SQLite) -> socket broadcast
 | `/requests/{rid}` | GET | Full record: sections, tools, messages, usage |
 | `/diff` | GET | Two request ids: message and prompt changes |
 | `/search` | GET | Query across stored content within retention |
-| `/events` | socket | Push on new capture, polling as fallback |
+| `/events` | websocket | `@router.websocket` pushes on new capture, polling as fallback |
 | `/clear` | POST | Wipe stored data, user gesture only |
 
 Reads are read-only. The only write paths are capture itself and explicit
-clear. Profile scoping follows the hermes-memory-ui convention, a
-`_config_profile_scope` dependency, so the desktop profile query works on
-both hosts.
+clear. Profile scoping follows the hermes-memory-ui pattern: a try/except
+import of `_config_profile_scope` that fails closed with HTTP 501 on an
+explicit profile request when the helper is absent. The name is private and
+off the public API allow-list, so `hermes plugins validate` warns on the
+import without failing.
 
 ### Desktop UI
 
@@ -188,6 +217,7 @@ Degradation ladder:
 | Backend enabled, no captures yet | Breakdown numbers plus an empty state |
 | Backend disabled | Breakdown numbers plus a notice naming the disabled half |
 | Remote gateway without the backend route | Breakdown numbers plus a notice |
+| Plugin host without websockets | Backend routes answer, the socket returns HTTP 501, polling carries the page |
 
 ## Data model
 
@@ -201,7 +231,7 @@ One request record holds these field groups.
 | Outcome | status, finish_reason, usage, error |
 | Payload | system_prompt, messages, tools, body |
 | Derived | sections, per-item sizes, truncated flag |
-| Links | parent and child ids from subagent hooks, aux_task |
+| Links | parent and child session, turn, and subagent ids from subagent hooks, aux_task |
 
 `turn_id` groups the attempts of one user turn. `api_call_count` orders them.
 Retries share a turn.
@@ -218,11 +248,11 @@ Initial marker table, config-overridable:
 | Section | Marker |
 |---|---|
 | identity | Leading block before the first known marker, SOUL.md or the default identity |
-| project context | `# Project Context` |
-| skills index | `<available_skills>` block |
-| memory | `## Persistent Memory`, plus memory-provider context markers |
-| user profile | `## User Profile` |
-| runtime environment | `# Hermes runtime environment` |
+| project context | `# Project Context` (`agent/prompt_builder.py:1805`) |
+| skills index | `<available_skills>` block (`agent/prompt_builder.py:1349`) |
+| memory | `MEMORY (your personal notes)` between `═` separators (`tools/memory_tool_store.py:22-23,677-683`), plus memory-provider context markers |
+| user profile | `USER PROFILE (who the user is)` between `═` separators (same source) |
+| runtime environment | `# Hermes runtime environment` (`agent/prompt_builder.py:1040`) |
 | platform hints | Platform guidance block |
 
 Classification is best-effort and version-tolerant. Markers live in a table.
@@ -244,23 +274,31 @@ The breakdown RPC `context_estimated` flag governs the category numbers.
 
 ## Live updates
 
-The backend pushes a socket event when a capture completes. The desktop
-invalidates the focused session queries on the event. Polling stays as the
-floor because `ctx.socket` is a no-op on OAuth remotes. No polling runs while
-the page is hidden; the page suspends queries on unmount.
+The backend declares `/events` with `@router.websocket` on the plugin
+APIRouter, the kanban pattern (`plugins/kanban/dashboard/plugin_api.py:1805`).
+The handler tails the store and broadcasts to each socket when a capture
+lands. The desktop invalidates the focused session queries on the event.
+Polling stays the floor. `ctx.socket` goes silent on OAuth remotes, and
+hosts without websockets return HTTP 501. No polling runs while the page is
+hidden. Queries suspend on unmount.
 
 ## Session mapping
 
-The hook `session_id` is the agent session identity. The desktop tracks a
-runtime id and a stored id. The backend matches in this order:
+The hook `session_id` is the agent session identity. The agent mints ids
+matching `^\d{8}_\d{6}_<hex>`. Derived shapes exist: `cron_`, `bg_`, `room_`,
+`api_`, `run_`, plain uuid4 (`session_rules/session_ids.py`). The desktop
+tracks a runtime id and a stored id. The backend matches in this order:
 
 1. Exact match on `session_id`.
 2. Exact match on `focusedStoredSessionId`.
 3. Suffix match on the last id segment.
 4. Fallback: the session browser lists captured sessions by id.
 
-Wave 5 verifies the mapping against a live session. The UI always keeps the
-session browser reachable as the fallback.
+Wave 5 measures three facts on a live session: (a)
+`focusedStoredSessionId` equals the hook `session_id` for a main session;
+(b) how child and delegated session ids surface in the desktop state;
+(c) whether suffix matching works for derived id shapes (`bg_`, `cron_`).
+The UI always keeps the session browser reachable as the fallback.
 
 ## Privacy and security
 
@@ -276,8 +314,8 @@ session browser reachable as the fallback.
 
 ## Performance
 
-- Hook registration gates payload construction. A disabled plugin costs
-  nothing.
+- Payload construction runs only while a plugin or a first-party observer
+  registers the hooks. A disabled plugin stays off the hot path.
 - Capture cost per attempt: one record dict, one queue put, one SQLite write
   off the agent thread.
 - Section classification runs once per record at write time. The UI reads
@@ -295,6 +333,7 @@ session browser reachable as the fallback.
 | Gateway restart | In-memory ring lost, SQLite history intact |
 | Plugin disabled | No capture, desktop half shows breakdown numbers plus a notice |
 | Backend unreachable | Page shows breakdown numbers plus a notice, no crash |
+| Profile helper absent | HTTP 501 on explicit profile requests, current profile works |
 | Concurrent sessions | Records keyed by session_id, one writer thread serializes |
 | Disk full | Write failure logged, record dropped, loop unaffected |
 
@@ -308,6 +347,7 @@ session browser reachable as the fallback.
 | `retention.requests` | 500 | Max stored requests |
 | `retention.days` | 7 | Max record age in days |
 | `store.max_request_bytes` | 1048576 | Per-request payload cap |
+| `store.max_total_bytes` | 524288000 | Total stored payload bytes cap, 500 MiB |
 | `redact.enabled` | true | Pattern redaction pass |
 | `ui.refetch_busy_ms` | 5000 | Busy poll floor |
 
@@ -318,13 +358,18 @@ session browser reachable as the fallback.
 | Layer | Method |
 |---|---|
 | Classifier | pytest: marker table, unknown prompts, empty prompt, reordered sections |
-| Store | pytest: write, read, prune, FTS fallback, size cap, concurrency |
+| Store | pytest: write, read, prune, FTS fallback, size cap, total cap, concurrency |
 | Capture | pytest: fake hook payloads, fail-open on raise, queue overflow, usage merge |
-| API | pytest: router handlers with the FastAPI stub pattern, profile scope |
+| API | pytest: router handlers with the FastAPI stub pattern, profile scope, websocket route |
 | Plugin load | `hermes plugins doctor <path>` with a temp HERMES_HOME |
-| Desktop JS | Node harness: stub the three specifiers, import plugin.js, assert contributions and render |
+| Desktop JS | Node harness on Node 12.22.9: stub the three specifiers, import plugin.js as `.mjs`, assert contributions and shallow render |
 | Admission | `hermes plugins validate <path> --install-deps` |
 | Live | Enable on this machine, trigger turns, read the plugin DB, check gateway logs |
+
+plugin.js stays on the ES2019 syntax floor. Optional chaining, nullish
+coalescing, and top-level await stay out. The harness measures against Node
+12.22.9, the version on this machine. The stubbed react exercises shallow
+render only.
 
 Tests use temp directories and fake payloads. A test never reads a live
 session database.
@@ -333,8 +378,10 @@ session database.
 
 - Catalog entry `catalog/context-monitor.yaml`: name, description with the
   disclosure line, repo URL, pinned 40-hex sha, category `desktop`, tier
-  community, capabilities block, `requires_hermes` floor at the tested
-  release, version label.
+  community, capabilities block, `requires_hermes: ">=1.0.0"` (SemVer floor,
+  the tested release is v1.0.0; rule 14 forbids CalVer dates and a floor
+  newer than the current release), version label. The same floor goes in
+  plugin.yaml, because older Hermes enforces only the plugin.yaml copy.
 - Submission is a PR adding the entry file to `plugin-catalog/` in
   NousResearch/hermes-agent. A maintainer merges after CI runs
   `hermes plugins validate` at the pin.
@@ -346,6 +393,13 @@ tools, no middleware, no env vars. Rule 6 fails the entry when declarations
 drift from reality, so the block is generated from the same source that
 registers the hooks.
 
+## Review log
+
+| Round | Date | Lenses | Verdict | Outcome |
+|---|---|---|---|---|
+| 1 | 2026-12-09 | facts and seams; implementability | approve-with-fixes | 3 MAJOR, 11 MINOR, 5 NIT, all applied |
+| 2 | pending | two fresh reviewers | pending | pending |
+
 ## Implementation waves
 
 | Wave | Content | Gate |
@@ -355,7 +409,7 @@ registers the hooks.
 | 2 | Backend API: routes, socket, profile scope | pytest green, doctor ok |
 | 3 | Desktop UI: page, chip, palette, views | harness green, surface lint ok |
 | 4 | Packaging: manifest, catalog entry, README | validate green |
-| 5 | Live verification on this machine | DB shows live captures, logs clean |
+| 5 | Live verification on this machine | DB shows live captures, mapping measurements (a)-(c) recorded, logs clean |
 
 Each wave lands as one commit. The commit message names the wave and pastes
 the gate command output for that wave. Gate commands live in `AGENTS.md`.
@@ -365,10 +419,10 @@ the gate command output for that wave. Gate commands live in `AGENTS.md`.
 | Item | Status |
 |---|---|
 | Prompt marker drift across Hermes versions | Mitigated: configurable table, raw fallback |
-| Session id mapping across desktop and agent | Verified live in wave 5 |
+| Session id mapping across desktop and agent | Wave 5 names the measurements (a)-(c) |
 | Tool schemas beyond the sanitized body cap | Documented, env knob, tools view flags truncation |
-| Storage growth on busy sessions | Retention caps, prune on write |
-| Socket support on all hosts | Polling fallback designed in |
-| FTS5 availability in `plugin_db()` | Feature-detect, LIKE fallback |
-| `requires_hermes` floor honesty | Pinned to the tested release |
-| Import mechanism for the subpackage | Verified in wave 1 with doctor |
+| Storage growth on busy sessions | Count, age, and total-bytes caps, prune on write |
+| Socket support on all hosts | Polling floor plus the 501 ladder row |
+| FTS5 availability in `plugin_db()` | Measured available (sqlite 3.53.1), LIKE fallback guards other builds |
+| `requires_hermes` floor honesty | Pinned `>=1.0.0`, the tested release |
+| Import mechanism for the subpackage | Resolved: relative imports plus `_load_sibling` |
