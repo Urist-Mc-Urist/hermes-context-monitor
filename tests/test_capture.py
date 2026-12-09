@@ -149,6 +149,28 @@ def test_subagent_links_attach_to_child_records(tmp_path):
     assert record["child_role"] == "leaf"
 
 
+def test_post_compaction_stored(tmp_path):
+    sink, store = make_sink(tmp_path)
+    sink.on_post_compaction(session_id="sess-1", old_session_id="",
+                            kind="proactive", reason="token_threshold",
+                            before_tokens=90000, after_tokens=30000,
+                            messages_removed=12)
+    sink.flush()
+    rows = store.list_compactions("sess-1")
+    assert len(rows) == 1
+    assert rows[0]["kind"] == "proactive"
+    assert rows[0]["before_tokens"] == 90000
+    assert rows[0]["after_tokens"] == 30000
+    assert rows[0]["messages_removed"] == 12
+
+
+def test_post_compaction_without_session_is_dropped(tmp_path):
+    sink, store = make_sink(tmp_path)
+    sink.on_post_compaction(session_id="", kind="proactive")
+    sink.flush()
+    assert store.list_compactions("") == []
+
+
 def test_redaction_runs_before_write(tmp_path):
     sink, store = make_sink(tmp_path)
     key = "sk-" + "abcdEF1234ghiJKL56abcd"

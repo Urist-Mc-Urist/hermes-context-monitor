@@ -4,6 +4,8 @@ import sqlite3
 import threading
 import time
 
+import pytest
+
 from context_monitor.store import Store
 
 SESSION = "20261209_120000_aaaa"
@@ -232,6 +234,34 @@ def test_list_turns(tmp_path):
     # The attempt rows carry the size counts so the UI rows show them.
     assert turns[0]["message_count"] == 2
     assert turns[0]["tool_count"] == 1
+
+
+def test_compaction_roundtrip(tmp_path):
+    store = make_store(tmp_path, retention_days=365)
+    store.insert_compaction({"session_id": SESSION, "kind": "proactive",
+                             "reason": "token_threshold", "before_tokens": 100,
+                             "after_tokens": 40, "messages_removed": 3,
+                             "at": time.time()})
+    rows = store.list_compactions(SESSION)
+    assert len(rows) == 1
+    assert rows[0]["kind"] == "proactive"
+    assert rows[0]["before_tokens"] == 100
+    assert rows[0]["messages_removed"] == 3
+    assert store.list_compactions("other-session") == []
+
+
+def test_compaction_requires_session(tmp_path):
+    store = make_store(tmp_path)
+    with pytest.raises(ValueError):
+        store.insert_compaction({"kind": "proactive"})
+
+
+def test_compactions_pruned_by_age(tmp_path):
+    store = make_store(tmp_path, retention_days=1)
+    store.insert_compaction({"session_id": SESSION, "kind": "proactive",
+                             "at": time.time() - 2 * 86400})
+    store.insert(sample_record())  # a fresh write triggers prune
+    assert store.list_compactions(SESSION) == []
 
 
 def test_reader_sees_writer(tmp_path):

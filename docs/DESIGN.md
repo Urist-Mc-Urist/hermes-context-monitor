@@ -48,6 +48,7 @@ line. The release pin re-verifies before it ships.
 | `api_request_error` carries status, retry fields, an error dict, and the failed request | `observer-hooks.md:161-169` |
 | Auxiliary calls report through `pre_auxiliary_call` and `post_auxiliary_call` with `aux_task` | `observer-hooks.md:140-141` |
 | `subagent_start` and `subagent_stop` carry parent and child session, turn, and subagent ids | `observer-hooks.md:277-293` |
+| `post_compaction` fires once per committed compaction with session id, kind, reason, before/after tokens, and messages removed | `agent/compaction_events.py:240-247`, `hermes_cli/plugins.py:216` |
 | Hook callbacks are fail-open. Payload construction runs when a plugin or a first-party observer registers the hooks | `observer-hooks.md:54-56,316-319`, `hermes_cli/observability/relay_shared_metrics.py:1502-1509` |
 | Callbacks register via `ctx.register_hook(hook_name, callback)` and must accept `**kwargs`; doctor errors otherwise | `hermes_cli/plugins_context.py:835-840`, `hermes_cli/plugin_dev.py:333-339,475-477` |
 | plugin.yaml requires `name`, `version`, `description`. Validate fails on a registered hook absent from `provides_hooks` | `hermes_cli/plugin_validate.py:105-117,539-551` |
@@ -132,6 +133,7 @@ worker thread: queue -> store write (SQLite) -> socket broadcast
   `pre_api_request`, `post_api_request`, `api_request_error`,
   `pre_auxiliary_call`, `post_auxiliary_call`, `subagent_start`,
   `subagent_stop`. Validate fails on a hook registered but undeclared.
+  Superseded by the wave 10 delta below: `post_compaction` is added.
 - A record carries every hook field plus derived section classification,
   computed once at write time.
 - The queue is bounded. Overflow drops the oldest pending record and logs
@@ -194,6 +196,9 @@ the interface.
 | `/search` | GET | Query across stored content within retention |
 | `/events` | websocket | `@router.websocket` pushes on new capture, polling as fallback |
 | `/clear` | POST | Wipe stored data behind a confirmation header and a UI dialog |
+
+Superseded by the wave 10 delta below: `/diff` is removed and
+`/sessions/{sid}/compactions` is added.
 
 Reads are read-only. The only write paths are capture itself and explicit
 clear. The `/clear` route requires a confirmation: a custom header, or a JSON
@@ -530,6 +535,23 @@ are gone. `list_turns` returns `message_count` and `tool_count` so rows can
 show both. On wide monitors the content column caps at max-w-5xl and centers,
 and every block fills that column.
 
+Superseded by the wave 10 delta below: the blocks become panels.
+
+Delta 2026-12-09, wave 10: operator feedback round three reshaped the page
+again, and this delta overrides the block layout and the diff above. The diff
+feature is removed: the UI section, the `/diff` route, and its tests are gone.
+The blocks become panels. Panels are not dropdowns. They share a two-column
+grid on wide screens and each scrolls inside its own bounds, so no panel
+forces a page scroll. Clicking a row previews the item inside the same panel.
+The attempts panel carries the session title, the at-a-glance row for the
+newest attempt, and the flat row list. The at-a-glance row needs no selection.
+The live strip label prefers the session title over the raw id. A compactions
+panel lists every committed compaction for the session: kind, reason, tokens
+before and after, and messages removed. The source is the `post_compaction`
+hook, registered as the eighth hook. The store gains a compactions table. It
+is pruned by the age cap and wiped by clear. The route
+`/sessions/{sid}/compactions` serves the panel.
+
 ## Implementation waves
 
 | Wave | Content | Gate |
@@ -544,6 +566,7 @@ and every block fills that column.
 | 7 | Round 4 fixes: sections cap reservation, search dedupe, tuple redaction | pytest green, validate green, docslop green |
 | 8 | UI redesign: single page, session titles, at-a-glance summary | harness green, validate green, docslop green |
 | 9 | UI round two: flat attempt rows, theme-safe selects, capped column | harness green, validate green, docslop green |
+| 10 | UI round three: panels, compactions panel, diff removed | pytest green, harness green, validate green, docslop green |
 
 The desktop surface lint runs inside `hermes plugins validate`
 (`hermes_cli/plugin_validate_desktop.py`), so wave 3 runs the same command as

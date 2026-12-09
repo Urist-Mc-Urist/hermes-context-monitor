@@ -24,5 +24,6 @@ capabilities:
     - post_auxiliary_call
     - subagent_start
     - subagent_stop
+    - post_compaction
   provides_middleware: []
   requires_env: []

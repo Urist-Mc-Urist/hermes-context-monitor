@@ -143,6 +143,15 @@ class Store:
                 "ON requests (session_id, turn_id)")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_requests_started ON requests (started_at)")
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS compactions ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, "
+                "old_session_id TEXT, kind TEXT, reason TEXT, "
+                "before_tokens INTEGER, after_tokens INTEGER, messages_removed INTEGER, "
+                "at REAL NOT NULL)")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_compactions_session "
+                "ON compactions (session_id, at)")
             if self._use_fts:
                 try:
                     conn.execute(
@@ -250,6 +259,24 @@ class Store:
                 values)
             return cursor.rowcount > 0
 
+    def insert_compaction(self, record):
+        """Store one compaction event. The payload is numbers and enum-shaped
+        strings only: the host hook carries no transcript content."""
+        sid = record.get("session_id") or ""
+        if not sid:
+            raise ValueError("compaction without session_id")
+        conn = self._writer()
+        with conn:
+            conn.execute(
+                "INSERT INTO compactions (session_id, old_session_id, kind, reason, "
+                "before_tokens, after_tokens, messages_removed, at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (sid, record.get("old_session_id"), record.get("kind"),
+                 record.get("reason"), record.get("before_tokens"),
+                 record.get("after_tokens"), record.get("messages_removed"),
+                 record.get("at") or time.time()))
+        return None
+
     def _fit_payload(self, payload, sections_len=0):
         """Enforce the per-request byte cap. Drops body, then tools, then trims.
 
@@ -315,6 +342,7 @@ class Store:
                 (self.retention_requests,))
             cutoff = time.time() - self.retention_days * DAY_SECONDS
             conn.execute("DELETE FROM requests WHERE started_at < ?", (cutoff,))
+            conn.execute("DELETE FROM compactions WHERE at < ?", (cutoff,))
             self._prune_total(conn)
             self._rebuild_sessions(conn)
             if self._fts_active:
@@ -349,6 +377,7 @@ class Store:
         with conn:
             conn.execute("DELETE FROM requests")
             conn.execute("DELETE FROM sessions")
+            conn.execute("DELETE FROM compactions")
             if self._fts_active:
                 conn.execute("DELETE FROM requests_fts")
         self.dropped = 0
@@ -399,6 +428,19 @@ class Store:
                 "started_at, ended_at, duration_ms, model, finish_reason, "
                 "message_count, tool_count "
                 "FROM requests WHERE session_id = ? ORDER BY started_at ASC",
+                (session_id,)).fetchall()
+            return [dict(row) for row in rows]
+        finally:
+            conn.close()
+
+    def list_compactions(self, session_id):
+        """Compaction events for one session, oldest first."""
+        conn = self._reader()
+        try:
+            rows = conn.execute(
+                "SELECT id, session_id, old_session_id, kind, reason, "
+                "before_tokens, after_tokens, messages_removed, at "
+                "FROM compactions WHERE session_id = ? ORDER BY at ASC",
                 (session_id,)).fetchall()
             return [dict(row) for row in rows]
         finally:

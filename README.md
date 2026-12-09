@@ -19,7 +19,8 @@ the marketplace submission steps. The catalog entry lives at
 - A single page that opens on the last active session. Conversation titles
   label sessions when the host exposes them. Every attempt row carries its
   facts inline.
-- Diff between any two attempts, with prompt-cache impact notes.
+- A compactions panel: what was compacted, tokens before and after, and
+  messages removed.
 - Live category numbers from the core breakdown RPC, even before the first
   capture lands.
 

@@ -20,7 +20,6 @@ from __future__ import annotations
 import asyncio
 import importlib
 import importlib.util
-import json
 import os
 import sys
 import time
@@ -217,6 +216,13 @@ def session_turns(sid: str):
     return {"session_id": sid, "turns": store.list_turns(sid)}
 
 
+@router.get("/sessions/{sid}/compactions")
+def session_compactions(sid: str):
+    """Compaction events for one session. The panel reviews what was lost."""
+    store = _open_store()
+    return {"session_id": sid, "compactions": store.list_compactions(sid)}
+
+
 @router.get("/requests/{rid}")
 def request_detail(rid: str):
     store = _open_store()
@@ -239,22 +245,6 @@ def search(q: str = Query(None), limit: int = Query(50)):
     store = _open_store()
     ids = store.search(query, limit=limit)
     return {"query": query, "count": len(ids), "results": store.briefs(ids)}
-
-
-@router.get("/diff")
-def diff(left: str = Query(None), right: str = Query(None)):
-    if not left or not right:
-        raise HTTPException(
-            status_code=400,
-            detail="Both left and right request ids are required.")
-    store = _open_store()
-    a = store.get(left)
-    b = store.get(right)
-    if a is None or b is None:
-        raise HTTPException(
-            status_code=404,
-            detail="One or both request ids are not captured.")
-    return diff_records(a, b)
 
 
 @router.post("/clear")
@@ -349,115 +339,3 @@ async def events(ws: WebSocket):
             await ws.close()
         except Exception:
             pass
-
-
-# -- diff --------------------------------------------------------------------
-
-
-def diff_records(left, right):
-    """Compare two captured records: prompt, messages, tools. Pure function."""
-    lp = left.get("system_prompt") or ""
-    rp = right.get("system_prompt") or ""
-    lm = left.get("messages") or []
-    rm = right.get("messages") or []
-    lt = _tool_names(left.get("tools") or [])
-    rt = _tool_names(right.get("tools") or [])
-    messages = _diff_messages(lm, rm)
-    return {
-        "left": left.get("api_request_id"),
-        "right": right.get("api_request_id"),
-        "system_prompt": {
-            "changed": lp != rp,
-            "left_chars": len(lp),
-            "right_chars": len(rp),
-        },
-        "messages": messages,
-        "tools": {
-            "added": [name for name in rt if name not in lt],
-            "removed": [name for name in lt if name not in rt],
-        },
-        "cache_impact": _cache_impact(lp != rp, messages),
-    }
-
-
-def _tool_name(tool):
-    if not isinstance(tool, dict):
-        return ""
-    name = tool.get("name")
-    if not name and isinstance(tool.get("function"), dict):
-        name = tool["function"].get("name")
-    return str(name) if name else ""
-
-
-def _tool_names(tools):
-    names = []
-    for tool in tools:
-        name = _tool_name(tool)
-        if name:
-            names.append(name)
-    return names
-
-
-def _message_key(message):
-    if not isinstance(message, dict):
-        return repr(message)
-    content = message.get("content")
-    if isinstance(content, list):
-        content = json.dumps(content, sort_keys=True)
-    return (str(message.get("role") or ""), str(content or ""))
-
-
-def _message_brief(message):
-    if not isinstance(message, dict):
-        return {"role": "?", "chars": 0, "tool_calls": 0, "preview": ""}
-    content = message.get("content")
-    if isinstance(content, list):
-        content = json.dumps(content)
-    text = str(content or "")
-    return {
-        "role": message.get("role") or "?",
-        "chars": len(text),
-        "tool_calls": len(message.get("tool_calls") or []),
-        "preview": text[:120],
-    }
-
-
-def _diff_messages(lm, rm):
-    common = 0
-    while (common < min(len(lm), len(rm))
-           and _message_key(lm[common]) == _message_key(rm[common])):
-        common += 1
-    changed = []
-    added = []
-    removed = []
-    overlap = min(len(lm), len(rm))
-    for index in range(common, overlap):
-        changed.append({
-            "index": index,
-            "left": _message_brief(lm[index]),
-            "right": _message_brief(rm[index]),
-        })
-    for index in range(overlap, len(rm)):
-        added.append({"index": index, "message": _message_brief(rm[index])})
-    for index in range(overlap, len(lm)):
-        removed.append({"index": index, "message": _message_brief(lm[index])})
-    return {
-        "common_prefix": common,
-        "changed": changed,
-        "added": added,
-        "removed": removed,
-        "left_count": len(lm),
-        "right_count": len(rm),
-    }
-
-
-def _cache_impact(prompt_changed, messages):
-    if prompt_changed:
-        return "System prompt changed: the prompt cache invalidates from the first byte."
-    changed = messages.get("changed") or []
-    if changed:
-        return "Message content changed at index %d: the cached prefix ends there." % changed[0]["index"]
-    added = messages.get("added") or []
-    if added:
-        return "Messages appended at index %d: the cached prefix still applies." % added[0]["index"]
-    return "No content changes: the cached prefix fully applies."

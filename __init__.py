@@ -8,7 +8,7 @@ with submodule_search_locations, so the subpackage imports relatively.
 PLUGIN_NAME = "hermes-context-monitor"
 
 # Every hook the plugin registers. plugin.yaml provides_hooks lists the same
-# seven names; validate fails on a hook registered but undeclared.
+# eight names; validate fails on a hook registered but undeclared.
 HOOKS = (
     ("pre_api_request", "on_pre_api_request"),
     ("post_api_request", "on_post_api_request"),
@@ -17,6 +17,7 @@ HOOKS = (
     ("post_auxiliary_call", "on_post_auxiliary_call"),
     ("subagent_start", "on_subagent_start"),
     ("subagent_stop", "on_subagent_stop"),
+    ("post_compaction", "on_post_compaction"),
 )
 
 

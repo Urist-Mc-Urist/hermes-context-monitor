@@ -8,6 +8,7 @@ queue put; the worker thread owns all SQLite writes.
 import logging
 import queue
 import threading
+import time
 
 logger = logging.getLogger("hermes.context_monitor")
 
@@ -132,6 +133,23 @@ class CaptureSink:
         except Exception:
             logger.debug("context monitor: subagent_stop capture failed", exc_info=True)
 
+    def on_post_compaction(self, **kwargs):
+        """One record per committed compaction. The hook payload carries no
+        transcript content: tokens, counts, and enum-shaped labels only."""
+        try:
+            self._put(("compaction", {
+                "session_id": kwargs.get("session_id") or "",
+                "old_session_id": kwargs.get("old_session_id") or "",
+                "kind": kwargs.get("kind"),
+                "reason": kwargs.get("reason"),
+                "before_tokens": kwargs.get("before_tokens"),
+                "after_tokens": kwargs.get("after_tokens"),
+                "messages_removed": kwargs.get("messages_removed"),
+                "at": time.time(),
+            }))
+        except Exception:
+            logger.debug("context monitor: post_compaction capture failed", exc_info=True)
+
     # -- internals ---------------------------------------------------------
 
     def _capture(self, kwargs, aux_task):
@@ -195,6 +213,8 @@ class CaptureSink:
             self._store.insert(record)
         elif kind == "update":
             self._store.update(item[1], **item[2])
+        elif kind == "compaction":
+            self._store.insert_compaction(item[1])
 
     def _redact_record(self, record):
         from .redact import redact, redact_value

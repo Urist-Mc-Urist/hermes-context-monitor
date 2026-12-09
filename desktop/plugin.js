@@ -1,12 +1,13 @@
 /**
  * Context Monitor - desktop UI.
  *
- * One page, no tabs. The page opens on the last active captured session. The
- * attempts list is flat: every row carries its facts inline, and clicking a
- * row selects it. Collapsible blocks below show what that attempt sent:
- * system prompt sections, tools, messages, the diff between attempts, and
- * the raw capture. A one-line live strip shows the focused session's context
- * numbers.
+ * One page, no tabs, no nested dropdowns. The page opens on the last active
+ * captured session. The attempts panel carries the session, the at-a-glance
+ * answer for the newest attempt, and a flat list of attempt rows. Below it,
+ * panels share the space in a grid: system prompt sections, tools sent,
+ * messages, compactions, and the raw capture. Search sits under the grid.
+ * Panels are not dropdowns. Rows show their facts; clicking a row previews
+ * the item inside the same panel.
  *
  * Session selection uses the conversation title when the host exposes one
  * (host.listPersistedSessions), with the session id as the secondary label.
@@ -50,12 +51,11 @@ let CTX = null;
 
 const CAPTION = "text-[length:var(--conversation-caption-font-size)] text-(--ui-text-tertiary)";
 const TEXT = "text-[length:var(--conversation-text-font-size)] text-foreground";
-const PRE_CLASS = "max-h-96 overflow-auto whitespace-pre-wrap break-words rounded bg-(--ui-bg-tertiary) p-2 text-[0.75rem]";
+const PRE_CLASS = "max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-(--ui-bg-tertiary) p-2 text-[0.75rem]";
 // Hover only on rows that are buttons. Static rows use ROW_PLAIN.
 const ROW_CLASS = "flex items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-(--chrome-action-hover)";
 const ROW_PLAIN = "flex items-center gap-2 rounded px-2 py-1.5 text-left";
 const BLOCK_CLASS = "rounded-md border border-(--border)";
-const BLOCK_SUMMARY = "flex cursor-pointer items-center gap-2 px-2 py-1.5 " + TEXT;
 // Native selects render their popup with the OS color scheme, which the app
 // does not flip in dark mode. Explicit theme colors on select and options
 // keep both readable.
@@ -133,12 +133,12 @@ function apiTurns(sessionId) {
   return CTX.rest("/sessions/" + encodeURIComponent(sessionId) + "/turns", { timeoutMs: REST_TIMEOUT_MS });
 }
 
-function apiRequest(rid) {
-  return CTX.rest("/requests/" + encodeURIComponent(rid), { timeoutMs: REST_TIMEOUT_MS });
+function apiCompactions(sessionId) {
+  return CTX.rest("/sessions/" + encodeURIComponent(sessionId) + "/compactions", { timeoutMs: REST_TIMEOUT_MS });
 }
 
-function apiDiff(left, right) {
-  return CTX.rest("/diff" + qs({ left: left, right: right }), { timeoutMs: REST_TIMEOUT_MS });
+function apiRequest(rid) {
+  return CTX.rest("/requests/" + encodeURIComponent(rid), { timeoutMs: REST_TIMEOUT_MS });
 }
 
 function apiSearch(query, limit) {
@@ -216,6 +216,20 @@ function titleFor(map, sessionId) {
   return null;
 }
 
+/** Display label for a session: title first, then the last id segment, then
+ *  the full id. The label never needs to be the raw id when a title exists. */
+function sessionLabel(titles, ids) {
+  let i;
+  for (i = 0; i < ids.length; i++) {
+    const title = titleFor(titles, ids[i]);
+    if (title) return title;
+  }
+  for (i = 0; i < ids.length; i++) {
+    if (ids[i]) return lastSegment(ids[i]) || ids[i];
+  }
+  return null;
+}
+
 function findPinned(sessionsData, pinnedSid) {
   const sessions = (sessionsData && sessionsData.sessions) || [];
   for (let i = 0; i < sessions.length; i++) {
@@ -261,34 +275,17 @@ function LinkButton(props) {
   });
 }
 
-function Stat(props) {
-  return _jsxs("div", { className: "min-w-0", children: [
-    _jsx("div", { className: CAPTION, children: props.label }),
-    _jsx("div", { className: "text-sm font-semibold text-foreground", children: props.value }),
-    props.hint ? _jsx("div", { className: CAPTION, children: props.hint }) : null,
-  ] });
-}
-
-function SectionCard(props) {
-  return _jsxs("section", { className: BLOCK_CLASS + " p-3", children: [
-    _jsxs("div", { className: "flex items-center justify-between gap-2 pb-2", children: [
-      _jsx("div", { className: "text-sm font-semibold text-foreground", children: props.title }),
-      props.trailing || null,
-    ] }),
-    props.children,
-  ] });
-}
-
-// One collapsible block on the single page. The summary carries the counts so
-// the page stays scannable with every block closed.
-function Block(props) {
-  return _jsxs("details", { className: BLOCK_CLASS, children: [
-    _jsxs("summary", { className: BLOCK_SUMMARY, children: [
+/** One panel on the page: title bar plus content that fills the panel.
+ *  Panels are not dropdowns. Content stays visible and scrolls inside its
+ *  own bounds, so a tall panel never forces a page scroll. */
+function Panel(props) {
+  return _jsxs("section", { className: BLOCK_CLASS + " flex min-w-0 flex-col", children: [
+    _jsxs("div", { className: "flex items-center gap-2 border-b border-(--border) px-3 py-1.5", children: [
       _jsx(Codicon, { name: props.icon }),
-      _jsx("span", { className: "min-w-0 flex-1 truncate", children: props.title }),
-      props.trailing ? _jsx("span", { className: CAPTION, children: props.trailing }) : null,
+      _jsx("span", { className: "min-w-0 flex-1 truncate text-sm font-semibold text-foreground", children: props.title }),
+      props.trailing ? _jsx("span", { className: "shrink-0 " + CAPTION, children: props.trailing }) : null,
     ] }),
-    _jsx("div", { className: "px-1 pb-1", children: props.children }),
+    _jsx("div", { className: "min-w-0 flex-1 p-2", children: props.children }),
   ] });
 }
 
@@ -310,8 +307,8 @@ function useCaptureSocket(queryClient) {
 
 // -- live strip --------------------------------------------------------------
 
-/** One small panel for the focused session's live numbers. The categories
- *  dropdown is gone: the same numbers live in the sections view below. */
+/** One small panel for the focused session's live numbers. The label names
+ *  the session by title when the host exposes one. */
 function LiveStrip(props) {
   const breakdown = props.breakdown;
   const usage = props.usage;
@@ -341,35 +338,49 @@ function LiveStrip(props) {
 
 // -- attempts ----------------------------------------------------------------
 
-/** Flat list of attempts. Every row carries the attempt facts inline: time,
- *  call number, model, status, sizes, duration. Clicking a row selects it and
- *  the blocks below show what that attempt sent. */
-function AttemptsView(props) {
+/** The attempts panel: the session it belongs to, the at-a-glance answer for
+ *  the selected attempt, and a flat list of attempt rows. Every row carries
+ *  its facts inline. Clicking a row selects it and the panels below show what
+ *  that attempt sent. The row list scrolls inside the panel. */
+function AttemptsPanel(props) {
   const turns = props.turns || [];
-  if (!turns.length) {
-    return _jsx("div", { className: CAPTION, children: "No captured requests for this session yet." });
-  }
-  return _jsxs("div", { className: "grid gap-0.5 pb-2", children: [
-    _jsx("div", { className: "px-2 pb-1 " + CAPTION, children: "Click an attempt to show what it sent below." }),
-  ].concat(turns.map((turn) => {
-    const selected = props.selectedId === turn.api_request_id;
-    return _jsxs("button", {
-      className: ROW_CLASS + (selected ? " bg-(--chrome-action-hover)" : ""),
-      onClick: () => props.onSelect(turn.api_request_id),
-      type: "button",
-      children: [
-        _jsx("span", { className: "w-24 shrink-0 " + CAPTION, children: fmtAt(turn.started_at) }),
-        _jsx("span", { className: "w-8 shrink-0 " + CAPTION, children: "#" + (turn.api_call_count || 0) }),
-        _jsx("span", { className: "min-w-0 flex-1 truncate " + TEXT, children: turn.model || "-" }),
-        _jsx("span", { className: CAPTION, children: turn.status || "" }),
-        typeof turn.tool_count === "number" ? _jsx("span", { className: CAPTION, children: turn.tool_count + " tools" }) : null,
-        typeof turn.message_count === "number" ? _jsx("span", { className: CAPTION, children: turn.message_count + " msgs" }) : null,
-        turn.finish_reason ? _jsx("span", { className: CAPTION, children: turn.finish_reason }) : null,
-        _jsx("span", { className: CAPTION, children: fmtDuration(turn.duration_ms) }),
-        selected ? _jsx("span", { className: "text-(--ui-accent)", children: "showing" }) : null,
-      ],
-    }, turn.api_request_id);
-  })) });
+  const session = props.session || {};
+  const sessionTitle = titleFor(props.titles, session.session_id);
+  return _jsx(Panel, {
+    icon: "history",
+    title: sessionTitle || "Captured session",
+    trailing: turns.length ? turns.length + " attempts" : "none",
+    children: _jsxs("div", { className: "grid gap-1.5", children: [
+      _jsxs("div", { className: "flex flex-wrap items-baseline gap-x-2 " + CAPTION, children: [
+        _jsx("span", { children: session.session_id || "" }),
+        session.childOf ? _jsx("span", { children: "child of " + session.childOf }) : null,
+        typeof session.request_count === "number"
+          ? _jsx("span", { children: compact(session.request_count) + " requests · last " + fmtAt(session.last_activity) })
+          : null,
+      ] }),
+      _jsx(SentSummary, { detail: props.detail }),
+      turns.length
+        ? _jsx("div", { className: "grid max-h-64 gap-0.5 overflow-y-auto", children: turns.map((turn) => {
+            const selected = props.selectedId === turn.api_request_id;
+            return _jsxs("button", {
+              className: ROW_CLASS + (selected ? " bg-(--chrome-action-hover)" : ""),
+              onClick: () => props.onSelect(turn.api_request_id),
+              type: "button",
+              children: [
+                _jsx("span", { className: "w-24 shrink-0 " + CAPTION, children: fmtAt(turn.started_at) }),
+                _jsx("span", { className: "w-8 shrink-0 " + CAPTION, children: "#" + (turn.api_call_count || 0) }),
+                _jsx("span", { className: "min-w-0 flex-1 truncate " + TEXT, children: turn.model || "-" }),
+                _jsx("span", { className: CAPTION, children: turn.status || "" }),
+                typeof turn.tool_count === "number" ? _jsx("span", { className: CAPTION, children: turn.tool_count + " tools" }) : null,
+                typeof turn.message_count === "number" ? _jsx("span", { className: CAPTION, children: turn.message_count + " msgs" }) : null,
+                turn.finish_reason ? _jsx("span", { className: CAPTION, children: turn.finish_reason }) : null,
+                _jsx("span", { className: CAPTION, children: fmtDuration(turn.duration_ms) }),
+              ],
+            }, turn.api_request_id);
+          }) })
+        : _jsx("div", { className: CAPTION, children: "No captured requests for this session yet." }),
+    ] }),
+  });
 }
 
 // -- at a glance -------------------------------------------------------------
@@ -400,13 +411,13 @@ function toolParameters(tool) {
   return null;
 }
 
-/** The one-line answer to "what is actually sent to the model for this
- *  session": tools with their first names, message count, prompt size, token
- *  estimate, model, time, status. */
+/** The one-row answer to "what is actually sent to the model", inside the
+ *  attempts panel. The newest attempt is the default, so the row reads
+ *  without any selection. The call number names which attempt it describes. */
 function SentSummary(props) {
   const detail = props.detail;
   if (!detail) {
-    return _jsx("div", { className: "pb-2 " + CAPTION, children: "Loading capture..." });
+    return _jsx("div", { className: CAPTION, children: "Loading capture..." });
   }
   const tools = detail.tools || [];
   const messages = detail.messages || [];
@@ -427,68 +438,94 @@ function SentSummary(props) {
   ];
   if (inputTokens !== null) bits.push("~" + compact(inputTokens) + " tok input (host estimate)");
   if (detail.model) bits.push(detail.model);
-  if (detail.started_at) bits.push(fmtAt(detail.started_at));
   if (detail.status) bits.push(detail.status);
-  return _jsxs("div", { className: "flex flex-wrap gap-x-2 gap-y-1 pb-2 " + CAPTION, children: [
+  const callNumber = typeof detail.api_call_count === "number" ? "#" + detail.api_call_count : null;
+  return _jsxs("div", { className: "flex flex-wrap gap-x-2 gap-y-1 " + CAPTION, children: [
     _jsx("span", {
       className: "text-(--ui-text-secondary)",
-      children: props.label ? props.label + ": sent to the model" : "Sent to the model:",
+      children: callNumber ? callNumber + " sent to the model:" : "Sent to the model:",
     }),
   ].concat(bits.map((bit) => _jsx("span", { children: bit }, bit))) });
 }
 
-// -- view blocks -------------------------------------------------------------
+// -- panels ------------------------------------------------------------------
 
-function SectionsBlock(props) {
+function sectionKey(section) {
+  return (section.label || "") + ":" + (section.start || 0);
+}
+
+/** System prompt sections. Flat rows with sizes. Clicking a row previews the
+ *  section text inside the same panel. No nested dropdowns. */
+function SectionsPanel(props) {
   const sections = (props.detail && props.detail.sections) || [];
+  const [selectedKey, setSelectedKey] = useState(null);
   let totalChars = 0;
   for (let i = 0; i < sections.length; i++) {
     totalChars += Math.max(0, (sections[i].end || 0) - (sections[i].start || 0));
   }
-  return _jsx(Block, {
-    children: sections.length
-      ? _jsx("div", { className: "grid gap-1.5", children: sections.map((section) => {
-          const chars = Math.max(0, (section.end || 0) - (section.start || 0));
-          return _jsxs("details", { className: BLOCK_CLASS, children: [
-            _jsxs("summary", { className: BLOCK_SUMMARY, children: [
-              _jsx(Codicon, { name: "file" }),
-              _jsx("span", { className: "min-w-0 flex-1 truncate", children: section.label }),
-              _jsx("span", { className: CAPTION, children: compact(chars) + " chars" }),
-              _jsx("span", { className: CAPTION, children: "~" + compact(estTokens(chars)) + " tok" }),
-            ] }),
-            _jsx("pre", { className: PRE_CLASS, children: section.text }),
-          ] }, section.label + ":" + section.start);
-        }) })
-      : _jsx("div", { className: "px-1 pb-1 " + CAPTION, children: "No classified sections in this capture." }),
+  let selected = null;
+  for (let i = 0; i < sections.length; i++) {
+    if (sectionKey(sections[i]) === selectedKey) selected = sections[i];
+  }
+  return _jsx(Panel, {
     icon: "file",
     title: "System prompt sections",
     trailing: sections.length ? sections.length + " sections · ~" + compact(estTokens(totalChars)) + " tok est." : "none",
+    children: sections.length
+      ? _jsxs("div", { className: "grid gap-1.5", children: [
+          _jsx("div", { className: "grid max-h-56 gap-0.5 overflow-y-auto", children: sections.map((section) => {
+            const chars = Math.max(0, (section.end || 0) - (section.start || 0));
+            const key = sectionKey(section);
+            return _jsxs("button", {
+              className: ROW_CLASS + (key === selectedKey ? " bg-(--chrome-action-hover)" : ""),
+              onClick: () => setSelectedKey(key === selectedKey ? null : key),
+              type: "button",
+              children: [
+                _jsx("span", { className: "min-w-0 flex-1 truncate " + TEXT, children: section.label }),
+                _jsx("span", { className: CAPTION, children: compact(chars) + " chars" }),
+                _jsx("span", { className: CAPTION, children: "~" + compact(estTokens(chars)) + " tok" }),
+              ],
+            }, key);
+          }) }),
+          selected ? _jsx("pre", { className: PRE_CLASS, children: selected.text }) : null,
+        ] })
+      : _jsx("div", { className: CAPTION, children: "No classified sections in this capture." }),
   });
 }
 
-function ToolsBlock(props) {
+/** Tool schemas sent. Flat rows with name, description size, and parameter
+ *  count. Clicking a row previews the full schema in the same panel. */
+function ToolsPanel(props) {
   const tools = (props.detail && props.detail.tools) || [];
-  return _jsx(Block, {
-    children: tools.length
-      ? _jsx("div", { className: "grid gap-1.5", children: tools.map((tool) => {
-          const parameters = toolParameters(tool);
-          const propertyCount = parameters && parameters.properties ? Object.keys(parameters.properties).length : 0;
-          const description = toolDescription(tool);
-          return _jsxs("details", { className: BLOCK_CLASS, children: [
-            _jsxs("summary", { className: BLOCK_SUMMARY, children: [
-              _jsx(Codicon, { name: "wrench" }),
-              _jsx("span", { className: "min-w-0 flex-1 truncate", children: toolName(tool) || "(unnamed)" }),
-              _jsx("span", { className: CAPTION, children: compact(description.length) + " chars" }),
-              _jsx("span", { className: CAPTION, children: propertyCount + " params" }),
-            ] }),
-            description ? _jsx("div", { className: "px-2 pb-1 " + CAPTION, children: description.slice(0, 240) }) : null,
-            _jsx("pre", { className: PRE_CLASS, children: JSON.stringify(tool, null, 2) }),
-          ] }, toolName(tool));
-        }) })
-      : _jsx("div", { className: "px-1 pb-1 " + CAPTION, children: "No tool schemas in this capture." }),
+  const [selectedKey, setSelectedKey] = useState(null);
+  let selected = null;
+  for (let i = 0; i < tools.length; i++) {
+    if (toolName(tools[i]) === selectedKey) selected = tools[i];
+  }
+  return _jsx(Panel, {
     icon: "wrench",
     title: "Tools sent",
     trailing: tools.length ? String(tools.length) : "none",
+    children: tools.length
+      ? _jsxs("div", { className: "grid gap-1.5", children: [
+          _jsx("div", { className: "grid max-h-56 gap-0.5 overflow-y-auto", children: tools.map((tool) => {
+            const parameters = toolParameters(tool);
+            const propertyCount = parameters && parameters.properties ? Object.keys(parameters.properties).length : 0;
+            const key = toolName(tool) || "(unnamed)";
+            return _jsxs("button", {
+              className: ROW_CLASS + (key === selectedKey ? " bg-(--chrome-action-hover)" : ""),
+              onClick: () => setSelectedKey(key === selectedKey ? null : key),
+              type: "button",
+              children: [
+                _jsx("span", { className: "min-w-0 flex-1 truncate " + TEXT, children: key }),
+                _jsx("span", { className: CAPTION, children: compact(toolDescription(tool).length) + " chars" }),
+                _jsx("span", { className: CAPTION, children: propertyCount + " params" }),
+              ],
+            }, key);
+          }) }),
+          selected ? _jsx("pre", { className: PRE_CLASS, children: JSON.stringify(selected, null, 2) }) : null,
+        ] })
+      : _jsx("div", { className: CAPTION, children: "No tool schemas in this capture." }),
   });
 }
 
@@ -506,110 +543,93 @@ function messageText(message) {
   return JSON.stringify(content, null, 2);
 }
 
-function MessagesBlock(props) {
+/** Messages in the request. Flat rows with role, size, and tool-call count.
+ *  Clicking a row previews the message content in the same panel. */
+function MessagesPanel(props) {
   const messages = (props.detail && props.detail.messages) || [];
-  return _jsx(Block, {
-    children: messages.length
-      ? _jsx("div", { className: "grid gap-1.5", children: messages.map((message, index) => {
-          const toolCalls = message && Array.isArray(message.tool_calls) ? message.tool_calls.length : 0;
-          return _jsxs("details", { className: BLOCK_CLASS, children: [
-            _jsxs("summary", { className: BLOCK_SUMMARY, children: [
-              _jsx("span", { className: "w-8 shrink-0 " + CAPTION, children: "#" + index }),
-              _jsx(Codicon, { name: message && message.role === "assistant" ? "rocket" : message && message.role === "tool" ? "beaker" : "person" }),
-              _jsx("span", { className: "min-w-0 flex-1 truncate", children: (message && message.role) || "?" }),
-              toolCalls ? _jsx("span", { className: CAPTION, children: toolCalls + " tool calls" }) : null,
-              _jsx("span", { className: CAPTION, children: compact(messageChars(message)) + " chars" }),
-            ] }),
-            _jsx("pre", { className: PRE_CLASS, children: messageText(message) }),
-          ] }, "msg-" + index);
-        }) })
-      : _jsx("div", { className: "px-1 pb-1 " + CAPTION, children: "No messages in this capture." }),
+  const [selectedKey, setSelectedKey] = useState(null);
+  let selected = null;
+  let selectedIndex = -1;
+  for (let i = 0; i < messages.length; i++) {
+    if (String(i) === selectedKey) {
+      selected = messages[i];
+      selectedIndex = i;
+    }
+  }
+  return _jsx(Panel, {
     icon: "person",
     title: "Messages",
     trailing: messages.length ? String(messages.length) : "none",
+    children: messages.length
+      ? _jsxs("div", { className: "grid gap-1.5", children: [
+          _jsx("div", { className: "grid max-h-56 gap-0.5 overflow-y-auto", children: messages.map((message, index) => {
+            const key = String(index);
+            const toolCalls = message && Array.isArray(message.tool_calls) ? message.tool_calls.length : 0;
+            return _jsxs("button", {
+              className: ROW_CLASS + (key === selectedKey ? " bg-(--chrome-action-hover)" : ""),
+              onClick: () => setSelectedKey(key === selectedKey ? null : key),
+              type: "button",
+              children: [
+                _jsx("span", { className: "w-8 shrink-0 " + CAPTION, children: "#" + index }),
+                _jsx(Codicon, { name: message && message.role === "assistant" ? "rocket" : message && message.role === "tool" ? "beaker" : "person" }),
+                _jsx("span", { className: "min-w-0 flex-1 truncate " + TEXT, children: (message && message.role) || "?" }),
+                toolCalls ? _jsx("span", { className: CAPTION, children: toolCalls + " tool calls" }) : null,
+                _jsx("span", { className: CAPTION, children: compact(messageChars(message)) + " chars" }),
+              ],
+            }, key);
+          }) }),
+          selected ? _jsxs("div", { className: "grid gap-1", children: [
+            _jsx("div", { className: CAPTION, children: selectedIndex >= 0 ? "Message #" + selectedIndex : "" }),
+            _jsx("pre", { className: PRE_CLASS, children: messageText(selected) }),
+          ] }) : null,
+        ] })
+      : _jsx("div", { className: CAPTION, children: "No messages in this capture." }),
   });
 }
 
-function DiffBlock(props) {
-  const attempts = props.attempts || [];
-  if (attempts.length < 2) return null;
-  const left = props.leftId || attempts[0].api_request_id;
-  const right = props.rightId || attempts[attempts.length - 1].api_request_id;
-  return _jsx(Block, {
-    children: _jsxs("div", { className: "grid gap-3", children: [
-      _jsxs("div", { className: "flex flex-wrap items-center gap-2", children: [
-        _jsx("span", { className: CAPTION, children: "Left" }),
-        _jsx("select", {
-          className: SELECT_CLASS,
-          onChange: (event) => props.onLeft(event.target.value),
-          value: left,
-          children: attempts.map((attempt) => _jsx("option", { className: OPTION_CLASS, value: attempt.api_request_id, children: "#" + (attempt.api_call_count || 0) + " " + (attempt.model || "") + " " + fmtAt(attempt.started_at) }, attempt.api_request_id)),
-        }),
-        _jsx("span", { className: CAPTION, children: "Right" }),
-        _jsx("select", {
-          className: SELECT_CLASS,
-          onChange: (event) => props.onRight(event.target.value),
-          value: right,
-          children: attempts.map((attempt) => _jsx("option", { className: OPTION_CLASS, value: attempt.api_request_id, children: "#" + (attempt.api_call_count || 0) + " " + (attempt.model || "") + " " + fmtAt(attempt.started_at) }, attempt.api_request_id)),
-        }),
-      ] }),
-      props.diffQuery.data
-        ? _jsx(DiffResult, { diff: props.diffQuery.data })
-        : props.diffQuery.error
-          ? _jsx(Notice, { body: errorMessage(props.diffQuery.error), codicon: "warning", title: "Diff failed", tone: "error" })
-          : _jsx("div", { className: CAPTION, children: "Loading diff..." }),
-    ] }),
-    icon: "diff-insert",
-    title: "Diff between attempts",
-    trailing: String(attempts.length) + " attempts",
+/** Compaction events for the selected session. Each row names what was
+ *  compacted and what was lost: tokens before and after, messages removed.
+ *  The source is the host's post_compaction hook. */
+function CompactionsPanel(props) {
+  const data = props.compactionsQ && props.compactionsQ.data;
+  const rows = (data && data.compactions) || [];
+  return _jsx(Panel, {
+    icon: "archive",
+    title: "Compactions",
+    trailing: rows.length ? String(rows.length) : "none",
+    children: rows.length
+      ? _jsx("div", { className: "grid max-h-56 gap-0.5 overflow-y-auto", children: rows.map((row) => _jsxs("div", { className: ROW_PLAIN, children: [
+          _jsx("span", { className: "w-24 shrink-0 " + CAPTION, children: fmtAt(row.at) }),
+          _jsx("span", { className: "min-w-0 flex-1 truncate " + TEXT, children: [
+            row.kind || "compaction",
+            row.reason ? " · " + row.reason : "",
+          ].join("") }),
+          _jsx("span", { className: CAPTION, children: typeof row.before_tokens === "number"
+            ? compact(row.before_tokens) + " → " + (typeof row.after_tokens === "number" ? compact(row.after_tokens) : "?") + " tok"
+            : "tokens unknown" }),
+          typeof row.messages_removed === "number"
+            ? _jsx("span", { className: CAPTION, children: row.messages_removed + " msgs removed" })
+            : null,
+        ] }, row.id)) })
+      : _jsx("div", { className: CAPTION, children: "No compactions recorded for this session." }),
   });
 }
 
-function DiffResult(props) {
-  const diff = props.diff;
-  const messages = diff.messages || {};
-  return _jsxs("div", { className: "grid gap-3", children: [
-    _jsxs("div", { className: "grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3", children: [
-      _jsx(Stat, { hint: diff.system_prompt ? compact(diff.system_prompt.left_chars) + " vs " + compact(diff.system_prompt.right_chars) + " chars" : "", label: "System prompt", value: diff.system_prompt && diff.system_prompt.changed ? "changed" : "same" }),
-      _jsx(Stat, { label: "Messages", value: (messages.changed || []).length + " changed, " + (messages.added || []).length + " added, " + (messages.removed || []).length + " removed" }),
-      _jsx(Stat, { hint: [((diff.tools || {}).added || []).length, ((diff.tools || {}).removed || []).length].join("/") + " added/removed", label: "Tools", value: (((diff.tools || {}).added || []).length + ((diff.tools || {}).removed || []).length) ? "changed" : "same" }),
-    ] }),
-    diff.cache_impact ? _jsx(Notice, { body: diff.cache_impact, codicon: "info", title: "Cache impact" }) : null,
-    (messages.changed || []).length
-      ? _jsx(SectionCard, { title: "Changed messages", children: _jsx("div", { className: "grid gap-1", children: messages.changed.map((change) => _jsxs("div", { className: ROW_PLAIN, children: [
-          _jsx("span", { className: "w-8 shrink-0 " + CAPTION, children: "#" + change.index }),
-          _jsxs("span", { className: "min-w-0 flex-1 " + CAPTION, children: [(change.left && change.left.role) || "?", " ", (change.left && change.left.preview) || ""].join(""), }),
-          _jsx(Codicon, { name: "arrow-right" }),
-          _jsxs("span", { className: "min-w-0 flex-1 " + TEXT, children: [(change.right && change.right.role) || "?", " ", (change.right && change.right.preview) || ""].join(""), }),
-        ] }, "changed-" + change.index)) }) })
-      : null,
-    (messages.added || []).length || (messages.removed || []).length
-      ? _jsx(SectionCard, { title: "Added and removed", children: _jsxs("div", { className: "grid gap-1", children: [
-          ...(messages.added || []).map((entry) => _jsxs("div", { className: ROW_PLAIN, children: [
-            _jsx("span", { className: "w-8 shrink-0 " + CAPTION, children: "+" + entry.index }),
-            _jsxs("span", { className: "min-w-0 flex-1 " + CAPTION, children: [(entry.message && entry.message.role) || "?", " ", (entry.message && entry.message.preview) || ""].join(""), }),
-          ] }, "added-" + entry.index)),
-          ...(messages.removed || []).map((entry) => _jsxs("div", { className: ROW_PLAIN, children: [
-            _jsx("span", { className: "w-8 shrink-0 " + CAPTION, children: "-" + entry.index }),
-            _jsxs("span", { className: "min-w-0 flex-1 " + CAPTION, children: [(entry.message && entry.message.role) || "?", " ", (entry.message && entry.message.preview) || ""].join(""), }),
-          ] }, "removed-" + entry.index)),
-        ] }) })
-      : null,
-  ] });
-}
-
-function RawBlock(props) {
-  return _jsx(Block, {
-    children: props.detail
-      ? _jsx("pre", { className: PRE_CLASS, children: JSON.stringify(props.detail, null, 2) })
-      : _jsx("div", { className: "px-1 pb-1 " + CAPTION, children: "No capture selected." }),
+/** The raw capture: the full stored record as JSON. Bounded scroll. */
+function RawPanel(props) {
+  return _jsx(Panel, {
     icon: "code",
     title: "Raw capture",
     trailing: props.detail ? "JSON" : "none",
+    children: props.detail
+      ? _jsx("pre", { className: PRE_CLASS, children: JSON.stringify(props.detail, null, 2) })
+      : _jsx("div", { className: CAPTION, children: "No capture selected." }),
   });
 }
 
-function SearchBlock(props) {
+/** Full-text search across retained captures. Results select a session and
+ *  attempt on the page. */
+function SearchPanel(props) {
   const [query, setQuery] = useState("");
   const [submitted, setSubmitted] = useState("");
   const searchQ = useQuery({
@@ -620,7 +640,10 @@ function SearchBlock(props) {
     retry: 1,
     refetchOnWindowFocus: false,
   });
-  return _jsx(Block, {
+  return _jsx(Panel, {
+    icon: "search",
+    title: "Search retained captures",
+    trailing: "full text",
     children: _jsxs("div", { className: "grid gap-2", children: [
       _jsxs("form", {
         className: "flex items-center gap-2",
@@ -630,7 +653,7 @@ function SearchBlock(props) {
         },
         children: [
           _jsx("input", {
-            className: "min-w-0 flex-1 rounded border border-(--border) bg-transparent px-2 py-1.5 text-sm text-foreground",
+            className: "min-w-0 flex-1 rounded border border-(--border) bg-(--ui-bg-input) px-2 py-1.5 text-sm text-foreground",
             onChange: (event) => setQuery(event.target.value),
             placeholder: "Search retained captures",
             type: "text",
@@ -640,7 +663,7 @@ function SearchBlock(props) {
         ],
       }),
       searchQ.data
-        ? _jsx("div", { className: "grid gap-1", children: searchQ.data.results.map((result) => _jsxs("button", {
+        ? _jsx("div", { className: "grid max-h-56 gap-1 overflow-y-auto", children: searchQ.data.results.map((result) => _jsxs("button", {
             className: ROW_CLASS,
             onClick: () => props.onSelect(result),
             type: "button",
@@ -658,9 +681,6 @@ function SearchBlock(props) {
         ? _jsx("div", { className: CAPTION, children: "No captures match this query within retention." })
         : null,
     ] }),
-    icon: "search",
-    title: "Search retained captures",
-    trailing: "full text",
   });
 }
 
@@ -683,8 +703,6 @@ function ContextMonitorPage() {
   const profile = useValue(host.state.focusedSessionProfile) || useValue(host.state.profile) || "";
   const [selectedRid, setSelectedRid] = useState(null);
   const [pinnedSid, setPinnedSid] = useState(null);
-  const [leftId, setLeftId] = useState(null);
-  const [rightId, setRightId] = useState(null);
   const lastSessionRef = useRef(null);
   useCaptureSocket(queryClient);
 
@@ -727,7 +745,7 @@ function ContextMonitorPage() {
   const sessionId = session ? session.session_id : null;
   const children = childMap(sessionsQ.data);
   const focusedSession = resolveSession(sessionsQ.data, runtimeId, storedId);
-  const focusedLabel = titleFor(titles, runtimeId || storedId) || runtimeId || storedId || null;
+  const focusedLabel = sessionLabel(titles, [runtimeId, storedId, focusedSession && focusedSession.session_id]);
 
   const turnsQ = useQuery({
     queryKey: [...PREFIX, "turns", sessionId],
@@ -743,8 +761,6 @@ function ContextMonitorPage() {
     if (lastSessionRef.current !== sessionId) {
       lastSessionRef.current = sessionId;
       setSelectedRid(null);
-      setLeftId(null);
-      setRightId(null);
     }
   }, [sessionId]);
 
@@ -761,24 +777,20 @@ function ContextMonitorPage() {
     retry: 1,
     refetchOnWindowFocus: false,
   });
+  const compactionsQ = useQuery({
+    queryKey: [...PREFIX, "compactions", sessionId],
+    queryFn: () => apiCompactions(sessionId),
+    enabled: Boolean(sessionId),
+    staleTime: STALE_MS,
+    retry: 1,
+    refetchOnWindowFocus: false,
+  });
   const breakdownQ = useQuery({
     queryKey: [...PREFIX, "breakdown", runtimeId],
     queryFn: () => host.request("session.context_breakdown", { session_id: runtimeId }),
     enabled: Boolean(runtimeId),
     staleTime: 0,
     retry: 0,
-    refetchOnWindowFocus: false,
-  });
-
-  const attempts = useMemo(() => turns.slice().sort((a, b) => (a.started_at || 0) - (b.started_at || 0)), [turns]);
-  const diffLeft = leftId || (attempts.length ? attempts[0].api_request_id : null);
-  const diffRight = rightId || (attempts.length ? attempts[attempts.length - 1].api_request_id : null);
-  const diffQuery = useQuery({
-    queryKey: [...PREFIX, "diff", diffLeft, diffRight],
-    queryFn: () => apiDiff(diffLeft, diffRight),
-    enabled: attempts.length >= 2 && Boolean(diffLeft) && Boolean(diffRight),
-    staleTime: STALE_MS,
-    retry: 1,
     refetchOnWindowFocus: false,
   });
 
@@ -838,27 +850,27 @@ function ContextMonitorPage() {
   body.push(...notices);
 
   if (session) {
-    const sessionTitle = titleFor(titles, session.session_id);
-    const showingAttempt = attempts.filter((attempt) => attempt.api_request_id === effectiveRid)[0];
-    const showingLabel = showingAttempt ? "Showing #" + (showingAttempt.api_call_count || 0) : null;
-    body.push(_jsxs("section", { className: BLOCK_CLASS + " p-3", children: [
-      _jsxs("div", { className: "flex flex-wrap items-baseline gap-x-2 gap-y-1 pb-2", children: [
-        _jsx("div", { className: "text-sm font-semibold text-foreground", children: sessionTitle || "Captured session" }),
-        _jsx("span", { className: CAPTION, children: session.session_id }),
-        children[session.session_id]
-          ? _jsx("span", { className: CAPTION, children: "child of " + children[session.session_id] })
-          : null,
-        _jsx("span", { className: CAPTION, children: compact(session.request_count) + " requests · " + fmtAt(session.last_activity) }),
-      ] }),
-      _jsx(AttemptsView, { onSelect: setSelectedRid, selectedId: effectiveRid, turns: turns }),
-      _jsx(SentSummary, { detail: detailQ.data, label: showingLabel }),
-      _jsx("div", { className: "grid gap-1.5", children: [
-        _jsx(SectionsBlock, { detail: detailQ.data }),
-        _jsx(ToolsBlock, { detail: detailQ.data }),
-        _jsx(MessagesBlock, { detail: detailQ.data }),
-        _jsx(DiffBlock, { attempts: attempts, diffQuery: diffQuery, leftId: leftId, onLeft: setLeftId, onRight: setRightId, rightId: rightId }),
-        _jsx(RawBlock, { detail: detailQ.data }),
-      ] }),
+    body.push(_jsx(AttemptsPanel, {
+      detail: detailQ.data,
+      onSelect: setSelectedRid,
+      selectedId: effectiveRid,
+      session: {
+        childOf: children[session.session_id] || null,
+        last_activity: session.last_activity,
+        request_count: session.request_count,
+        session_id: session.session_id,
+      },
+      titles: titles,
+      turns: turns,
+    }));
+    // Panels share the space: two columns on wide screens, one column when
+    // narrow. Raw capture spans both columns.
+    body.push(_jsxs("div", { className: "grid min-w-0 gap-3 md:grid-cols-2", children: [
+      _jsx(SectionsPanel, { detail: detailQ.data }),
+      _jsx(ToolsPanel, { detail: detailQ.data }),
+      _jsx(MessagesPanel, { detail: detailQ.data }),
+      _jsx(CompactionsPanel, { compactionsQ: compactionsQ }),
+      _jsx("div", { className: "min-w-0 md:col-span-2", children: _jsx(RawPanel, { detail: detailQ.data }) }),
     ] }));
   } else if (sessionsQ.data) {
     body.push(_jsx("div", { className: BLOCK_CLASS + " px-3 py-2 " + CAPTION, children: "No captured sessions yet. The next turn stores the full request." }));
@@ -866,7 +878,7 @@ function ContextMonitorPage() {
     body.push(_jsx("div", { className: CAPTION, children: "Loading session list..." }));
   }
 
-  body.push(_jsx(SearchBlock, {
+  body.push(_jsx(SearchPanel, {
     onSelect: (result) => {
       setPinnedSid(result.session_id);
       setSelectedRid(result.api_request_id);
@@ -875,7 +887,7 @@ function ContextMonitorPage() {
   }));
 
   // A readable measure on wide monitors: the content column is capped and
-  // centered, and each block fills that column as its own panel.
+  // centered, and every panel fills that column.
   return _jsx("div", { className: "flex h-full min-h-0 flex-col overflow-y-auto overflow-x-hidden", children: [
     _jsxs("div", { className: "mx-auto w-full max-w-5xl px-4 pb-8", children: [
       header,
@@ -922,7 +934,7 @@ export default {
       data: {
         id: ID + ".open",
         label: "Open Context Monitor",
-        keywords: ["context", "tokens", "prompt", "system prompt", "messages", "tools", "diff", "search"],
+        keywords: ["context", "tokens", "prompt", "system prompt", "messages", "tools", "compaction", "search"],
         run: () => host.navigate(ROUTE),
       },
     });
@@ -934,17 +946,17 @@ export default {
 // exports exist so tests/js/run.mjs can exercise the pure logic and shallow
 // components without a React runtime.
 export const __test = {
-  AttemptsView,
+  AttemptsPanel,
+  CompactionsPanel,
   ContextMonitorPage,
-  DiffBlock,
   LiveStrip,
-  MessagesBlock,
-  RawBlock,
-  SearchBlock,
+  MessagesPanel,
+  RawPanel,
+  SearchPanel,
   SentSummary,
-  SectionsBlock,
+  SectionsPanel,
   StatusChip,
-  ToolsBlock,
+  ToolsPanel,
   childMap,
   compact,
   estTokens,
@@ -953,6 +965,7 @@ export const __test = {
   qs,
   resolveSession,
   sessionIdShape,
+  sessionLabel,
   titleFor,
   titleMap,
   toolDescription,

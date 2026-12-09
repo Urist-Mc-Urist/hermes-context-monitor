@@ -115,58 +115,24 @@ def test_search_results_exclude_payload(api):
     assert "system_prompt" not in payload["results"][0]
 
 
-def test_diff_requires_both_ids(api):
-    module, _ = api
-    with pytest.raises(module.HTTPException) as excinfo:
-        module.diff("", "req-1")
-    assert excinfo.value.status_code == 400
-
-
-def test_diff_unknown_id_is_404(api):
+def test_session_compactions(api):
     module, store = api
-    store.insert(sample_record())
-    with pytest.raises(module.HTTPException) as excinfo:
-        module.diff("req-1", "missing")
-    assert excinfo.value.status_code == 404
-
-
-def test_diff_prompt_and_messages(api):
-    module, store = api
-    store.insert(sample_record(
-        rid="req-1",
-        system_prompt="# Project Context\nold rules",
-        messages=[{"role": "user", "content": "hello"},
-                  {"role": "assistant", "content": "old answer"}],
-        tools=[{"name": "read_file"}]))
-    store.insert(sample_record(
-        rid="req-2",
-        system_prompt="# Project Context\nnew rules",
-        messages=[{"role": "user", "content": "hello"},
-                  {"role": "assistant", "content": "new answer"},
-                  {"role": "user", "content": "follow up"}],
-        tools=[{"name": "read_file"}, {"name": "write_file"}]))
-    payload = module.diff("req-1", "req-2")
-    assert payload["system_prompt"]["changed"] is True
-    assert payload["messages"]["common_prefix"] == 1
-    assert len(payload["messages"]["changed"]) == 1
-    assert len(payload["messages"]["added"]) == 1
-    assert payload["tools"]["added"] == ["write_file"]
-    assert payload["tools"]["removed"] == []
-    assert "System prompt changed" in payload["cache_impact"]
-
-
-def test_diff_messages_appended_only(api):
-    module = load_api()
-    left = {"api_request_id": "a", "system_prompt": "same",
-            "messages": [{"role": "user", "content": "hi"}], "tools": []}
-    right = {"api_request_id": "b", "system_prompt": "same",
-             "messages": [{"role": "user", "content": "hi"},
-                          {"role": "assistant", "content": "yo"}], "tools": []}
-    payload = module.diff_records(left, right)
-    assert payload["system_prompt"]["changed"] is False
-    assert len(payload["messages"]["added"]) == 1
-    assert payload["messages"]["changed"] == []
-    assert "appended" in payload["cache_impact"]
+    store.insert_compaction({
+        "session_id": SESSION, "old_session_id": "", "kind": "proactive",
+        "reason": "token_threshold", "before_tokens": 90000, "after_tokens": 30000,
+        "messages_removed": 12, "at": time.time(),
+    })
+    store.insert_compaction({
+        "session_id": SESSION, "old_session_id": "", "kind": "micro",
+        "reason": "tool_result_prune", "before_tokens": None, "after_tokens": None,
+        "messages_removed": None, "at": time.time(),
+    })
+    payload = module.session_compactions(SESSION)
+    assert payload["session_id"] == SESSION
+    assert len(payload["compactions"]) == 2
+    assert payload["compactions"][0]["kind"] == "proactive"
+    assert payload["compactions"][0]["before_tokens"] == 90000
+    assert payload["compactions"][1]["kind"] == "micro"
 
 
 def test_clear_requires_confirmation_header(api):
@@ -183,9 +149,12 @@ def test_clear_requires_confirmation_header(api):
 def test_clear_wipes(api):
     module, store = api
     store.insert(sample_record())
+    store.insert_compaction({"session_id": SESSION, "kind": "proactive",
+                             "at": time.time()})
     payload = module.clear("wipe")
     assert payload["cleared"] is True
     assert store.stats()["requests"] == 0
+    assert store.list_compactions(SESSION) == []
 
 
 def test_clear_wipes_via_body(api):

@@ -48,7 +48,7 @@ carries the entry at `catalog/context-monitor.yaml`.
 
 ## Capability source
 
-The `capabilities:` block mirrors `plugin.yaml`: exactly seven hooks, an
+The `capabilities:` block mirrors `plugin.yaml`: exactly eight hooks, an
 empty tools list, an empty middleware list, and an empty environment list.
 Rule 6 fails the entry when declarations drift from what the plugin
 registers, so keep the two files in the same commit when hooks change.

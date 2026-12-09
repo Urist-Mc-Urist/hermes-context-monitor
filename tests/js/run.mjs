@@ -4,7 +4,7 @@
 // stub @hermes/plugin-sdk and react packages in tests/js/node_modules.
 // Checks: registration shape, palette navigation, pure logic, session
 // mapping, title mapping, the at-a-glance summary, shallow page renders,
-// the live strip, status chip, and the socket accelerator.
+// the panels, the live strip, status chip, and the socket accelerator.
 //
 // Usage: node tests/js/run.mjs   (exit 0 and a final "OK <n>" on success)
 
@@ -144,9 +144,12 @@ check('resolveSession match order', () => {
 
 check('attempt rows carry the facts inline', () => {
   const t = __test;
-  const tree = t.AttemptsView({
+  const tree = t.AttemptsPanel({
+    detail: { api_call_count: 2, tools: [], messages: [], system_prompt: '' },
     onSelect: () => {},
     selectedId: 'r2',
+    session: { request_count: 2, session_id: SID, last_activity: 10.0 },
+    titles: {},
     turns: [
       { api_request_id: 'r1', api_call_count: 1, status: 'ok', started_at: 10.0, model: 'm', tool_count: 3, message_count: 12, duration_ms: 1500 },
       { api_request_id: 'r2', api_call_count: 2, status: 'ok', started_at: 11.0, model: 'm', duration_ms: 800 },
@@ -156,8 +159,9 @@ check('attempt rows carry the facts inline', () => {
   assert(text.indexOf('3 tools') >= 0, 'tool count missing');
   assert(text.indexOf('12 msgs') >= 0, 'message count missing');
   assert(text.indexOf('1.5s') >= 0, 'duration missing');
-  assert(text.indexOf('showing') >= 0, 'selection marker missing');
-  assert(text.indexOf('Click an attempt') >= 0, 'hint missing');
+  assert(text.indexOf('2 attempts') >= 0, 'attempt count missing');
+  assert(text.indexOf('max-h-64') >= 0, 'row list must scroll inside the panel');
+  assert(text.indexOf('"SentSummary"') >= 0, 'summary row must sit inside the panel');
 });
 
 check('tool field extraction, flat and nested', () => {
@@ -217,6 +221,19 @@ check('SentSummary answers what is sent at a glance', () => {
   assert(text.indexOf('1 message') >= 0, 'message count missing');
   assert(text.indexOf('4.3k tok input') >= 0, 'host token estimate missing');
   assert(text.indexOf('test-model') >= 0, 'model missing');
+  const withCall = JSON.stringify(t.SentSummary({
+    detail: { api_call_count: 7, tools: [], messages: [], system_prompt: '' },
+  }));
+  assert(withCall.indexOf('#7 sent to the model') >= 0, 'call number label missing');
+});
+
+check('session label prefers the title', () => {
+  const t = __test;
+  const titles = { [SID]: 'My conversation' };
+  assert.strictEqual(t.sessionLabel(titles, [SID]), 'My conversation');
+  assert.strictEqual(t.sessionLabel(titles, ['runtime_nope', SID]), 'My conversation');
+  assert.strictEqual(t.sessionLabel({}, ['20261209_023803_4a0d97']), '4a0d97');
+  assert.strictEqual(t.sessionLabel({}, [null, null]), null);
 });
 
 // -- shallow page renders ------------------------------------------------------
@@ -271,37 +288,63 @@ check('page renders the single page for the last active session', () => {
       },
       error: null,
     },
+    ['hermes-context-monitor:compactions:' + SID]: {
+      data: { session_id: SID, compactions: [
+        { id: 1, at: 10.0, kind: 'proactive', reason: 'token_threshold', before_tokens: 90000, after_tokens: 30000, messages_removed: 12 },
+      ] },
+      error: null,
+    },
   };
   const tree = __test.ContextMonitorPage();
   const text = JSON.stringify(tree);
   assert(text.indexOf('Context Monitor') >= 0, 'header missing');
   assert(text.indexOf('My conversation') >= 0, 'session title missing');
   assert(text.indexOf(SID) >= 0, 'session id missing as secondary label');
-  assert(text.indexOf('Showing #1') >= 0, 'showing label missing');
-  // The detail record reaches the summary and blocks as props. Block titles
-  // render inside the block components, checked in the blocks test below.
-  assert(text.indexOf('terminal') >= 0, 'detail record missing from blocks');
+  // The detail record reaches the panels as props. Panel titles render
+  // inside the panel components, checked in the panels test below.
+  assert(text.indexOf('terminal') >= 0, 'detail record missing from panels');
+  assert(text.indexOf('"CompactionsPanel"') >= 0, 'compactions panel missing');
+  assert(text.indexOf('token_threshold') >= 0, 'compaction reason missing');
+  assert(text.indexOf('"details"') < 0, 'nested dropdowns must be gone');
   assert(text.indexOf('SegmentedControl') < 0, 'tab control must be gone');
 });
 
-check('detail blocks render titles and counts', () => {
+check('panels render titles and counts, no nested dropdowns', () => {
   const t = __test;
   const detail = {
     sections: [{ label: 'identity', start: 0, end: 100, text: 'x' }],
     tools: [{ name: 'terminal', description: 'd', parameters: { properties: { a: {} } } }],
     messages: [{ role: 'user', content: 'hi' }],
   };
-  const sections = JSON.stringify(t.SectionsBlock({ detail: detail }));
+  const sections = JSON.stringify(t.SectionsPanel({ detail: detail }));
   assert(sections.indexOf('System prompt sections') >= 0, 'sections title missing');
   assert(sections.indexOf('1 sections') >= 0, 'sections count missing');
-  const tools = JSON.stringify(t.ToolsBlock({ detail: detail }));
+  const tools = JSON.stringify(t.ToolsPanel({ detail: detail }));
   assert(tools.indexOf('Tools sent') >= 0, 'tools title missing');
   assert(tools.indexOf('terminal') >= 0, 'tool name missing');
-  const messages = JSON.stringify(t.MessagesBlock({ detail: detail }));
+  const messages = JSON.stringify(t.MessagesPanel({ detail: detail }));
   assert(messages.indexOf('Messages') >= 0, 'messages title missing');
-  const raw = JSON.stringify(t.RawBlock({ detail: detail }));
+  const raw = JSON.stringify(t.RawPanel({ detail: detail }));
   assert(raw.indexOf('Raw capture') >= 0, 'raw title missing');
-  assert.strictEqual(t.DiffBlock({ attempts: [{ api_request_id: 'r1' }] }), null, 'diff hides below two attempts');
+  assert(sections.indexOf('"details"') < 0, 'panels must not be dropdowns');
+});
+
+check('compactions panel lists events', () => {
+  const t = __test;
+  const empty = JSON.stringify(t.CompactionsPanel({ compactionsQ: { data: { compactions: [] } } }));
+  assert(empty.indexOf('No compactions recorded') >= 0, 'empty caption missing');
+  const tree = t.CompactionsPanel({
+    compactionsQ: { data: { compactions: [
+      { id: 1, at: 10.0, kind: 'proactive', reason: 'token_threshold', before_tokens: 90000, after_tokens: 30000, messages_removed: 12 },
+    ] } },
+  });
+  const text = JSON.stringify(tree);
+  assert(text.indexOf('Compactions') >= 0, 'title missing');
+  assert(text.indexOf('proactive') >= 0, 'kind missing');
+  assert(text.indexOf('token_threshold') >= 0, 'reason missing');
+  assert(text.indexOf('90k') >= 0, 'before tokens missing');
+  assert(text.indexOf('30k') >= 0, 'after tokens missing');
+  assert(text.indexOf('12 msgs removed') >= 0, 'removed count missing');
 });
 
 check('page defaults to the last active session when focus does not match', () => {
