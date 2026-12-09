@@ -1,5 +1,6 @@
 """Capture tests: fake payloads, fail-open, overflow, usage merge, links, latency."""
 
+import json
 import time
 
 from context_monitor.capture import CaptureSink
@@ -160,6 +161,41 @@ def test_redaction_runs_before_write(tmp_path):
     assert key not in record["system_prompt"]
     assert "[redacted:openai_key]" in record["system_prompt"]
     assert "abcdefghijklmnopqrstuvwx" not in record["messages"][0]["content"]
+
+
+def test_body_column_redacted_and_headers_stripped(tmp_path):
+    sink, store = make_sink(tmp_path)
+    sink.on_pre_api_request(**fake_pre_kwargs(
+        request_messages=[{"role": "user",
+                           "content": "token Bearer abcdefghijklmnopqrstuvwx"}],
+        request={"method": "POST", "body": {
+            "tools": [{"name": "read_file", "description": "read"}],
+            "messages": [{"role": "user",
+                          "content": "token Bearer abcdefghijklmnopqrstuvwx"}],
+            "extra_headers": {"x-custom": "abcdefghijklmnop"},
+        }}))
+    sink.flush()
+    record = store.get("req-1")
+    blob = json.dumps([record["system_prompt"], record["messages"],
+                       record["tools"], record["body"]])
+    assert "abcdefghijklmnopqrstuvwx" not in blob
+    assert "abcdefghijklmnop" not in blob
+    assert "extra_headers" not in record["body"]
+
+
+def test_list_shaped_content_redacted(tmp_path):
+    sink, store = make_sink(tmp_path)
+    key = "sk-" + "abcdEF1234ghiJKL56abcd"
+    sink.on_pre_api_request(**fake_pre_kwargs(
+        request_messages=[{"role": "tool", "content": [
+            {"type": "text", "text": "result " + key},
+        ]}]))
+    sink.flush()
+    record = store.get("req-1")
+    content = record["messages"][0]["content"]
+    assert isinstance(content, list)
+    assert key not in content[0]["text"]
+    assert "[redacted:openai_key]" in content[0]["text"]
 
 
 def test_config_defaults_and_overrides():

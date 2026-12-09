@@ -617,13 +617,17 @@ function ContextMonitorPage() {
     retry: 1,
     refetchOnWindowFocus: false,
   });
+  const health = healthQ.data;
+  const busyPollMs = health && health.refetch_busy_ms > 0
+    ? health.refetch_busy_ms
+    : POLL_BUSY_MS;
   const sessionsQ = useQuery({
     queryKey: [...PREFIX, "sessions"],
     queryFn: apiSessions,
     staleTime: 0,
     retry: 1,
     refetchOnWindowFocus: false,
-    refetchInterval: busy ? POLL_BUSY_MS : POLL_IDLE_MS,
+    refetchInterval: busy ? busyPollMs : POLL_IDLE_MS,
   });
   const session = useMemo(
     () => (pinnedSid ? findPinned(sessionsQ.data, pinnedSid) : resolveSession(sessionsQ.data, runtimeId, storedId)),
@@ -636,13 +640,15 @@ function ContextMonitorPage() {
     staleTime: 0,
     retry: 1,
     refetchOnWindowFocus: false,
-    refetchInterval: busy ? POLL_BUSY_MS : POLL_IDLE_MS,
+    refetchInterval: busy ? busyPollMs : POLL_IDLE_MS,
   });
 
   useEffect(() => {
     if (lastSessionRef.current !== sessionId) {
       lastSessionRef.current = sessionId;
       setSelectedRid(null);
+      setLeftId(null);
+      setRightId(null);
     }
   }, [sessionId]);
 
@@ -684,7 +690,6 @@ function ContextMonitorPage() {
     if (!rightId) setRightId(attempts[attempts.length - 1].api_request_id);
   }, [tab, attempts, leftId, rightId]);
 
-  const health = healthQ.data;
   const captureDisabled = Boolean(health) && health.capture_enabled === false;
   const backendMissing = Boolean(healthQ.error) && !health;
 
@@ -768,7 +773,7 @@ function ContextMonitorPage() {
     _jsxs("div", { className: "flex items-center justify-between gap-3 pt-4 " + CAPTION, children: [
       _jsx("span", { children: health ? compact((health.store || {}).requests || 0) + " requests, " + compact((health.store || {}).payload_bytes || 0) + " bytes stored locally" : "backend state unknown" }),
       health && health.store && health.store.requests > 0
-        ? _jsx(LinkButton, { onClick: () => { if (window.confirm("Wipe all captured context data?")) void apiClear().then(() => queryClient.invalidateQueries({ queryKey: PREFIX })); }, children: "Clear stored data" })
+        ? _jsx(LinkButton, { onClick: () => { if (window.confirm("Wipe all captured context data?")) void apiClear().then(() => queryClient.invalidateQueries({ queryKey: PREFIX })).catch(() => host.notify({ kind: "error", message: "Context Monitor: clear failed." })); }, children: "Clear stored data" })
         : null,
     ] }),
   ] });

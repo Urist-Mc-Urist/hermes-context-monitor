@@ -1,5 +1,7 @@
 """Store tests: write, read, prune, FTS fallback, size cap, total cap."""
 
+import sqlite3
+import threading
 import time
 
 from context_monitor.store import Store
@@ -85,6 +87,51 @@ def test_size_cap_truncates(tmp_path):
     assert record["stored_payload_bytes"] <= 300
 
 
+def test_size_cap_trims_messages(tmp_path):
+    store = make_store(tmp_path, max_request_bytes=2000)
+    contents = [("m%02d" % i) + "x" * 495 for i in range(20)]
+    messages = [{"role": "user", "content": content} for content in contents]
+    store.insert(sample_record(messages=messages, tools=[]))
+    record = store.get("req-1")
+    assert record["truncated"] == 1
+    assert record["stored_payload_bytes"] <= 2000
+    kept = record["messages"]
+    assert 0 < len(kept) < len(messages)
+    assert kept[-1]["content"] == contents[-1]
+
+
+def test_byte_caps_measure_utf8(tmp_path):
+    store = make_store(tmp_path, max_request_bytes=100000)
+    store.insert(sample_record(system_prompt="字" * 1000, messages=[]))
+    record = store.get("req-1")
+    # 1000 CJK chars are 3000 UTF-8 bytes. Character counting undercounts 3x.
+    assert record["stored_payload_bytes"] >= 3000
+
+
+def test_byte_cap_enforced_with_cjk(tmp_path):
+    store = make_store(tmp_path, max_request_bytes=500)
+    store.insert(sample_record(system_prompt="字" * 1000, messages=[], tools=[]))
+    record = store.get("req-1")
+    assert record["truncated"] == 1
+    assert record["stored_payload_bytes"] <= 500
+
+
+def test_same_rid_reinsert_dedupes_fts(tmp_path):
+    store = make_store(tmp_path)
+    store.insert(sample_record(rid="req-1", system_prompt="first attempt text"))
+    store.insert(sample_record(rid="req-1", system_prompt="retry attempt text"))
+    assert store.stats()["requests"] == 1
+    assert store.search("retry attempt text") == ["req-1"]
+    conn = sqlite3.connect(store.db_path)
+    try:
+        count = conn.execute(
+            "SELECT COUNT(*) FROM requests_fts WHERE api_request_id = 'req-1'"
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    assert count == 1
+
+
 def test_prune_count_cap(tmp_path):
     store = make_store(tmp_path, retention_requests=2, retention_days=365)
     base = time.time()
@@ -126,6 +173,21 @@ def test_like_fallback_search(tmp_path):
     assert store.search("unique-marker-beta") == ["req-1"]
 
 
+def test_like_fallback_escapes_wildcards(tmp_path):
+    store = make_store(tmp_path, use_fts=False)
+    store.insert(sample_record(rid="req-1", system_prompt="plain text here"))
+    # A bare percent sign is a literal character in the query, not a wildcard.
+    assert store.search("%") == []
+    assert store.search("plain text") == ["req-1"]
+
+
+def test_like_fallback_covers_tools(tmp_path):
+    store = make_store(tmp_path, use_fts=False)
+    store.insert(sample_record(rid="req-1", messages=[],
+                               tools=[{"name": "toolmarker_zeta", "description": "d"}]))
+    assert store.search("toolmarker_zeta") == ["req-1"]
+
+
 def test_clear(tmp_path):
     store = make_store(tmp_path)
     store.insert(sample_record())
@@ -150,6 +212,32 @@ def test_reader_sees_writer(tmp_path):
     reader = Store(db_path=path)
     writer.insert(sample_record())
     assert reader.get("req-1") is not None
+
+
+def test_concurrent_writer_and_reader(tmp_path):
+    """A writer thread inserts while a reader polls. Neither raises."""
+    store = make_store(tmp_path, retention_days=365)
+    count = 30
+    errors = []
+
+    def writer():
+        try:
+            for i in range(count):
+                store.insert(sample_record(rid="req-%d" % i,
+                                           started_at=time.time() + i))
+        except Exception as exc:  # pragma: no cover - failure path
+            errors.append(exc)
+
+    thread = threading.Thread(target=writer)
+    thread.start()
+    reads = 0
+    while thread.is_alive() and reads < 500:
+        store.stats()
+        reads += 1
+    thread.join(timeout=30)
+    assert not thread.is_alive()
+    assert errors == []
+    assert store.stats()["requests"] == count
 
 
 def test_fingerprint_changes_on_insert(tmp_path):

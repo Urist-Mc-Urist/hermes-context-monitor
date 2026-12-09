@@ -274,7 +274,7 @@ scans the marker table in order and assigns spans to labeled sections.
 Anything unmatched lands in `unclassified`. The raw view is always available
 as the source of truth.
 
-Initial marker table, config-overridable:
+Initial marker table, a code constant:
 
 | Section | Marker |
 |---|---|
@@ -284,7 +284,6 @@ Initial marker table, config-overridable:
 | memory | `MEMORY (your personal notes)` between `═` separators (`tools/memory_tool_store.py:22-23,677-683`), plus memory-provider context markers |
 | user profile | `USER PROFILE (who the user is)` between `═` separators (same source) |
 | runtime environment | `# Hermes runtime environment` (`agent/prompt_builder.py:1040`) |
-| platform hints | Platform guidance block |
 
 Classification is best-effort and version-tolerant. Markers live in a table.
 An unknown prompt degrades to one `unclassified` block plus the raw view. A
@@ -341,8 +340,9 @@ The UI always keeps the session browser reachable as the fallback.
 - Local only. No network calls, no telemetry, no third-party services.
 - Hook key redaction covers sensitive dict keys in the sanitized `request`
   body only. Raw `request_messages` and `system_prompt` arrive unredacted.
-- The plugin pattern pass covers stored message, system prompt, and tool
-  content, and runs before the write.
+- The plugin pattern pass covers stored message, system prompt, tool, and
+  body content, and runs before the write. Message content arrives as a
+  string or as a list of parts; the pass reaches both shapes.
 - Header material, including `extra_headers`, is stripped before storage.
 - Retention caps bound stored payload bytes. The FTS index and WAL can add an
   uncounted share. Under defaults the count cap binds first, and the total
@@ -451,6 +451,7 @@ registers the hooks.
 |---|---|---|---|---|
 | 1 | 2026-12-09 | facts and seams; implementability | approve-with-fixes | 3 MAJOR, 11 MINOR, 5 NIT, all applied |
 | 2 | 2026-12-09 | security/privacy/UX; implementation readiness | approve-with-fixes | 3 MAJOR, 14 MINOR, 2 NIT, all applied |
+| 3 | 2026-12-09 | shipped-tree code/security; docs/submission readiness | fix-first | 2 MAJOR, 8 MINOR, 2 NIT, all applied |
 
 Delta 2026-12-09, wave 2: the Configuration table now lists the flat leaf
 keys that plugin.yaml and the round 2 decision settled on. The first draft
@@ -468,6 +469,20 @@ column. The captured tool payload carries name, description, and parameters
 only; no toolset field exists in the hook data. The view shows name,
 description size, parameter count, and the expandable schema.
 
+Delta 2026-12-09, final review: the shipped-tree review found storage
+defects against this document, all fixed in wave 6. The pattern pass now
+reaches the stored body column and list-shaped message content. Header
+material is stripped from the body before the write. The per-request cap
+trims the oldest messages instead of stopping at the prompt, and all caps
+measure UTF-8 bytes. A retry re-fires the hook with the same id, so the FTS
+index deletes the old row before each insert. The LIKE fallback escapes
+wildcards and covers the tools column. The pattern table gains github_pat_,
+Slack, Google, JWT, and PEM shapes. The busy poll floor is wired: /health
+exposes refetch_busy_ms and the page reads it. The Diff tab clears its
+selection on session switch, and the clear gesture surfaces failures. The
+marker table drops the platform hints row the classifier never emits and is
+documented as a code constant.
+
 ## Implementation waves
 
 | Wave | Content | Gate |
@@ -478,6 +493,7 @@ description size, parameter count, and the expandable schema.
 | 3 | Desktop UI: page, chip, palette, views | harness green, validate desktop surface check ok |
 | 4 | Packaging: dashboard manifest, catalog entry, README | validate green |
 | 5 | Live verification on this machine | DB shows live captures, mapping measurements (a)-(c) recorded, live latency measured, logs clean |
+| 6 | Final review fixes: storage caps, redaction scope, FTS dedupe, docs | pytest green, validate green, docslop green |
 
 The desktop surface lint runs inside `hermes plugins validate`
 (`hermes_cli/plugin_validate_desktop.py`), so wave 3 runs the same command as
@@ -489,7 +505,7 @@ wave and pastes the gate command output for that wave. Gate commands live in
 
 | Item | Status |
 |---|---|
-| Prompt marker drift across Hermes versions | Mitigated: configurable table, raw fallback |
+| Prompt marker drift across Hermes versions | Mitigated: marker table in code, raw fallback |
 | Session id mapping across desktop and agent | Wave 5 names the measurements (a)-(c) |
 | Tool schemas beyond the sanitized body cap | Documented, env knob, tools view flags truncation |
 | Storage growth on busy sessions | Count, age, and total-bytes caps, prune on write |

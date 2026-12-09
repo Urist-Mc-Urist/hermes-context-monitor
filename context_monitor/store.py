@@ -56,6 +56,42 @@ UPDATABLE_FIELDS = (
 )
 
 
+def _byte_prefix(text, budget):
+    """Largest prefix of text whose UTF-8 encoding fits budget bytes."""
+    if budget <= 0:
+        return ""
+    if len(text.encode("utf-8")) <= budget:
+        return text
+    low, high = 0, len(text)
+    while low < high:
+        mid = (low + high + 1) // 2
+        if len(text[:mid].encode("utf-8")) <= budget:
+            low = mid
+        else:
+            high = mid - 1
+    return text[:low]
+
+
+def _largest_fit(messages, payload, size, sections_len, cap):
+    """Most recent message count that fits the cap with an empty prompt.
+
+    The probe empties system_prompt and reserves the sections column plus
+    the truncation suffix, so the caller can always finish the trim.
+    """
+    suffix = len("\n[truncated]".encode("utf-8"))
+    probe = dict(payload)
+    probe["system_prompt"] = ""
+    low, high = 0, len(messages)
+    while low < high:
+        mid = (low + high + 1) // 2
+        probe["messages"] = messages[len(messages) - mid:]
+        if size(probe) + sections_len + suffix <= cap:
+            low = mid
+        else:
+            high = mid - 1
+    return low
+
+
 class Store:
     """One request record per API attempt, with a sessions index."""
 
@@ -132,13 +168,13 @@ class Store:
             "body": record.get("body"),
         }
         sections = json.dumps(record.get("sections") or [])
-        payload, truncated = self._fit_payload(payload, len(sections))
+        payload, truncated = self._fit_payload(payload, len(sections.encode("utf-8")))
         system_prompt = payload.get("system_prompt") or ""
         encoded = {key: json.dumps(value) for key, value in payload.items()
                    if key != "system_prompt"}
-        payload_bytes = (len(system_prompt)
-                         + sum(len(value) for value in encoded.values())
-                         + len(sections))
+        payload_bytes = (len(system_prompt.encode("utf-8"))
+                         + sum(len(value.encode("utf-8")) for value in encoded.values())
+                         + len(sections.encode("utf-8")))
         conn = self._writer()
         with conn:
             conn.execute(
@@ -184,6 +220,10 @@ class Store:
                 ))
             self._rebuild_sessions(conn)
             if self._fts_active:
+                # api_request_id is UNINDEXED, so REPLACE never fires. A
+                # retry re-fires the hook with the same id: delete first.
+                conn.execute(
+                    "DELETE FROM requests_fts WHERE api_request_id = ?", (rid,))
                 conn.execute(
                     "INSERT OR REPLACE INTO requests_fts (api_request_id, content_text) VALUES (?, ?)",
                     (rid, self._searchable_text(record, payload)))
@@ -214,14 +254,15 @@ class Store:
         """Enforce the per-request byte cap. Drops body, then tools, then trims.
 
         system_prompt counts as raw text, the other groups count as JSON.
-        sections_len reserves room for the sections column so the stored
-        total never exceeds the cap.
+        All sizes measure UTF-8 bytes, so non-ASCII content cannot smuggle
+        real disk use past the cap. sections_len reserves room for the
+        sections column so the stored total never exceeds the cap.
         """
         def size(items):
-            total = len(items.get("system_prompt") or "")
+            total = len((items.get("system_prompt") or "").encode("utf-8"))
             for key, value in items.items():
                 if key != "system_prompt":
-                    total += len(json.dumps(value))
+                    total += len(json.dumps(value).encode("utf-8"))
             return total
 
         payload = dict(payload)
@@ -233,10 +274,18 @@ class Store:
         payload["tools"] = []
         if size(payload) <= self.max_request_bytes:
             return payload, True
-        others = {key: value for key, value in payload.items() if key != "system_prompt"}
+        # Keep the newest messages that fit, then trim the prompt to the rest.
+        messages = payload.get("messages") or []
+        keep = _largest_fit(messages, payload, size, sections_len,
+                            self.max_request_bytes)
+        payload["messages"] = messages[len(messages) - keep:]
+        others = {key: value for key, value in payload.items()
+                  if key != "system_prompt"}
         budget = (self.max_request_bytes - size(others)
-                  - len("\n[truncated]") - sections_len)
-        payload["system_prompt"] = (payload.get("system_prompt") or "")[:max(0, budget)] + "\n[truncated]"
+                  - len("\n[truncated]".encode("utf-8")) - sections_len)
+        payload["system_prompt"] = (
+            _byte_prefix(payload.get("system_prompt") or "", budget)
+            + "\n[truncated]")
         return payload, True
 
     def _searchable_text(self, record, payload):
@@ -372,11 +421,17 @@ class Store:
                 conn.close()
         conn = self._reader()
         try:
-            pattern = "%" + query + "%"
+            # Escape LIKE metacharacters so a query of wildcards stays literal.
+            escaped = (query.replace("\\", "\\\\")
+                               .replace("%", "\\%")
+                               .replace("_", "\\_"))
+            pattern = "%" + escaped + "%"
             rows = conn.execute(
                 "SELECT api_request_id FROM requests "
-                "WHERE system_prompt LIKE ? OR messages LIKE ? LIMIT ?",
-                (pattern, pattern, limit)).fetchall()
+                "WHERE system_prompt LIKE ? ESCAPE '\\' "
+                "OR messages LIKE ? ESCAPE '\\' "
+                "OR tools LIKE ? ESCAPE '\\' LIMIT ?",
+                (pattern, pattern, pattern, limit)).fetchall()
             return [row[0] for row in rows]
         finally:
             conn.close()

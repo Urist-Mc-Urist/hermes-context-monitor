@@ -193,6 +193,7 @@ def health():
         "version": PLUGIN_VERSION,
         "capture_enabled": bool(settings.get("capture_enabled", True)),
         "redact_enabled": bool(settings.get("redact_enabled", True)),
+        "refetch_busy_ms": _setting_int(settings, "refetch_busy_ms", 5000),
         "store": store.stats(),
         "retention": {
             "requests": store.retention_requests,

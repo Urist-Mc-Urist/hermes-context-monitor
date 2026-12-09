@@ -60,6 +60,7 @@ def test_health(api):
     payload = module.health()
     assert payload["plugin"] == "hermes-context-monitor"
     assert payload["capture_enabled"] is True
+    assert payload["refetch_busy_ms"] == 5000
     assert payload["store"]["requests"] == 1
     assert payload["store"]["schema_version"] == 1
     assert payload["retention"]["requests"] == 500

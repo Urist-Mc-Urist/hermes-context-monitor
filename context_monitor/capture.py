@@ -150,6 +150,11 @@ class CaptureSink:
         record["aux_task"] = aux_task
         request = kwargs.get("request")
         body = request.get("body") if isinstance(request, dict) else None
+        if isinstance(body, dict):
+            # Header material never reaches storage, redaction on or off.
+            body = dict(body)
+            body.pop("extra_headers", None)
+            body.pop("headers", None)
         record["system_prompt"] = kwargs.get("system_prompt") or ""
         record["messages"] = kwargs.get("request_messages") or []
         record["tools"] = (body or {}).get("tools") or []
@@ -192,23 +197,19 @@ class CaptureSink:
             self._store.update(item[1], **item[2])
 
     def _redact_record(self, record):
-        from .redact import redact
+        from .redact import redact, redact_value
 
         record["system_prompt"] = redact(record.get("system_prompt") or "")[0]
-        messages = []
-        for message in record.get("messages") or []:
-            if isinstance(message, dict) and isinstance(message.get("content"), str):
-                message = dict(message)
-                message["content"] = redact(message["content"])[0]
-            messages.append(message)
-        record["messages"] = messages
-        tools = []
-        for tool in record.get("tools") or []:
-            if isinstance(tool, dict) and isinstance(tool.get("description"), str):
-                tool = dict(tool)
-                tool["description"] = redact(tool["description"])[0]
-            tools.append(tool)
-        record["tools"] = tools
+        record["messages"] = [
+            redact_value(message) for message in record.get("messages") or []
+        ]
+        record["tools"] = [
+            redact_value(tool) for tool in record.get("tools") or []
+        ]
+        if record.get("body") is not None:
+            # The sanitized body carries a second copy of the conversation
+            # and other kwargs. It gets the same pass before the write.
+            record["body"] = redact_value(record["body"])
 
     def _run(self):
         while not self._stop.is_set():
