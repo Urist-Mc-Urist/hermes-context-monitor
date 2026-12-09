@@ -6,9 +6,12 @@ Rules for agents working in this repo.
 
 ```bash
 docslop docs check --fail-on error && docslop html check --fail-on error
-python -m pytest tests -q
+/usr/bin/python3 -m pytest tests -q
 hermes plugins validate . --install-deps
 ```
+
+The active hermes venv carries no pytest, so the pytest gate pins
+`/usr/bin/python3` (pytest 9.1.1, measured 2026-12-09).
 
 Run the docslop gates before and after every change. Paste the exact command
 and its real output as evidence. The pytest and validate gates activate with
