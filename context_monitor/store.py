@@ -396,7 +396,8 @@ class Store:
         try:
             rows = conn.execute(
                 "SELECT api_request_id, turn_id, api_call_count, retry_count, status, "
-                "started_at, ended_at, duration_ms, model, finish_reason "
+                "started_at, ended_at, duration_ms, model, finish_reason, "
+                "message_count, tool_count "
                 "FROM requests WHERE session_id = ? ORDER BY started_at ASC",
                 (session_id,)).fetchall()
             return [dict(row) for row in rows]

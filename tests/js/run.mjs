@@ -142,17 +142,22 @@ check('resolveSession match order', () => {
   assert.strictEqual(t.resolveSession(null, SID, SID), null);
 });
 
-check('groupTurns groups by turn_id', () => {
+check('attempt rows carry the facts inline', () => {
   const t = __test;
-  const groups = t.groupTurns([
-    { turn_id: 't1', api_request_id: 'r1', started_at: 1 },
-    { turn_id: 't1', api_request_id: 'r2', started_at: 2 },
-    { turn_id: 't2', api_request_id: 'r3', started_at: 3 },
-  ]);
-  assert.strictEqual(groups.length, 2);
-  assert.strictEqual(groups[0].turn_id, 't1');
-  assert.strictEqual(groups[0].attempts.length, 2);
-  assert.strictEqual(groups[1].attempts.length, 1);
+  const tree = t.AttemptsView({
+    onSelect: () => {},
+    selectedId: 'r2',
+    turns: [
+      { api_request_id: 'r1', api_call_count: 1, status: 'ok', started_at: 10.0, model: 'm', tool_count: 3, message_count: 12, duration_ms: 1500 },
+      { api_request_id: 'r2', api_call_count: 2, status: 'ok', started_at: 11.0, model: 'm', duration_ms: 800 },
+    ],
+  });
+  const text = JSON.stringify(tree);
+  assert(text.indexOf('3 tools') >= 0, 'tool count missing');
+  assert(text.indexOf('12 msgs') >= 0, 'message count missing');
+  assert(text.indexOf('1.5s') >= 0, 'duration missing');
+  assert(text.indexOf('showing') >= 0, 'selection marker missing');
+  assert(text.indexOf('Click an attempt') >= 0, 'hint missing');
 });
 
 check('tool field extraction, flat and nested', () => {
@@ -239,7 +244,7 @@ check('page renders the single page for the last active session', () => {
     },
     ['hermes-context-monitor:turns:' + SID]: {
       data: { session_id: SID, turns: [
-        { api_request_id: 'r1', turn_id: 't1', api_call_count: 1, retry_count: 0, status: 'ok', started_at: 10.0, model: 'test-model' },
+        { api_request_id: 'r1', turn_id: 't1', api_call_count: 1, retry_count: 0, status: 'ok', started_at: 10.0, model: 'test-model', tool_count: 1, message_count: 2 },
       ] },
       error: null,
     },
@@ -272,6 +277,7 @@ check('page renders the single page for the last active session', () => {
   assert(text.indexOf('Context Monitor') >= 0, 'header missing');
   assert(text.indexOf('My conversation') >= 0, 'session title missing');
   assert(text.indexOf(SID) >= 0, 'session id missing as secondary label');
+  assert(text.indexOf('Showing #1') >= 0, 'showing label missing');
   // The detail record reaches the summary and blocks as props. Block titles
   // render inside the block components, checked in the blocks test below.
   assert(text.indexOf('terminal') >= 0, 'detail record missing from blocks');
@@ -308,7 +314,7 @@ check('page defaults to the last active session when focus does not match', () =
     'hermes-context-monitor:sessions': { data: sessionsData, error: null },
     ['hermes-context-monitor:turns:' + SID]: {
       data: { session_id: SID, turns: [
-        { api_request_id: 'r1', turn_id: 't1', api_call_count: 1, retry_count: 0, status: 'ok', started_at: 10.0, model: 'test-model' },
+        { api_request_id: 'r1', turn_id: 't1', api_call_count: 1, retry_count: 0, status: 'ok', started_at: 10.0, model: 'test-model', tool_count: 1, message_count: 2 },
       ] },
       error: null,
     },
@@ -356,7 +362,7 @@ check('live strip degrades to one caption line', () => {
   assert(fullText.indexOf('Live context') >= 0, 'strip title missing');
   assert(fullText.indexOf('focused: My conversation') >= 0, 'session reference missing');
   assert(fullText.indexOf('4k') >= 0, 'used tokens missing');
-  assert(fullText.indexOf('System prompt') >= 0, 'category missing');
+  assert(fullText.indexOf('categories') < 0, 'categories dropdown must be gone');
 });
 
 // -- status chip ---------------------------------------------------------------

@@ -1,13 +1,17 @@
 /**
  * Context Monitor - desktop UI.
  *
- * One page, no tabs. The page opens on the last active captured session and
- * stacks the views as collapsible blocks: attempts, system prompt sections,
- * tools, messages, the diff between attempts, the raw capture, and search.
- * A one-line live strip shows the focused session's context numbers.
+ * One page, no tabs. The page opens on the last active captured session. The
+ * attempts list is flat: every row carries its facts inline, and clicking a
+ * row selects it. Collapsible blocks below show what that attempt sent:
+ * system prompt sections, tools, messages, the diff between attempts, and
+ * the raw capture. A one-line live strip shows the focused session's context
+ * numbers.
  *
  * Session selection uses the conversation title when the host exposes one
  * (host.listPersistedSessions), with the session id as the secondary label.
+ * Selects carry explicit theme colors: the desktop shell pins color-scheme
+ * to light, so native select popups do not follow the app dark theme.
  *
  * Imports: react/jsx-runtime and @hermes/plugin-sdk only. No JSX syntax:
  * jsx()/jsxs() calls. ES2019 floor (no optional chaining, no nullish
@@ -52,6 +56,11 @@ const ROW_CLASS = "flex items-center gap-2 rounded px-2 py-1.5 text-left hover:b
 const ROW_PLAIN = "flex items-center gap-2 rounded px-2 py-1.5 text-left";
 const BLOCK_CLASS = "rounded-md border border-(--border)";
 const BLOCK_SUMMARY = "flex cursor-pointer items-center gap-2 px-2 py-1.5 " + TEXT;
+// Native selects render their popup with the OS color scheme, which the app
+// does not flip in dark mode. Explicit theme colors on select and options
+// keep both readable.
+const SELECT_CLASS = "rounded border border-(--border) bg-(--ui-bg-input) px-1.5 py-1 text-xs text-foreground";
+const OPTION_CLASS = "bg-(--ui-bg-input) text-foreground";
 
 // -- helpers -----------------------------------------------------------------
 
@@ -301,8 +310,8 @@ function useCaptureSocket(queryClient) {
 
 // -- live strip --------------------------------------------------------------
 
-/** One line for the focused session's live numbers. Categories collapse into
- *  the block so the strip stays small. */
+/** One small panel for the focused session's live numbers. The categories
+ *  dropdown is gone: the same numbers live in the sections view below. */
 function LiveStrip(props) {
   const breakdown = props.breakdown;
   const usage = props.usage;
@@ -321,73 +330,46 @@ function LiveStrip(props) {
   const used = breakdown ? breakdown.context_used : (usage && usage.context_used);
   const max = breakdown ? breakdown.context_max : (usage && usage.context_max);
   const model = (breakdown && breakdown.model) || (usage && usage.model) || "-";
-  const cache = breakdown && breakdown.prompt_cache;
-  const categories = (breakdown && breakdown.categories) || [];
-  return _jsxs("div", { className: BLOCK_CLASS + " px-3 py-2", children: [
-    _jsxs("div", { className: "flex flex-wrap items-center gap-x-3 gap-y-1", children: [
-      _jsx("span", { className: "text-sm font-semibold text-foreground", children: "Live context" }),
-      _jsx("span", { className: CAPTION, children: props.sessionLabel ? "focused: " + props.sessionLabel : "focused session unknown" }),
-      _jsx("span", { className: CAPTION, children: shownPct === null ? "-" : shownPct + "%" + (max ? " of " + compact(max) : "") + " window" }),
-      _jsx("span", { className: CAPTION, children: compact(used || 0) + " tok used" }),
-      _jsx("span", { className: CAPTION, children: model }),
-      cache && cache.tier ? _jsx("span", { className: CAPTION, children: "cache: " + cache.tier }) : null,
-    ] }),
-    categories.length
-      ? _jsxs("details", { children: [
-          _jsx("summary", { className: "cursor-pointer pt-1 " + CAPTION, children: categories.length + " categories" }),
-          _jsx("div", { className: "grid gap-0.5 pt-1", children: categories.map((category) => _jsxs("div", { className: ROW_PLAIN, children: [
-            _jsx("span", { className: "h-2 w-2 shrink-0 rounded-full", style: { background: category.color || "var(--ui-text-tertiary)" } }),
-            _jsx("span", { className: "min-w-0 flex-1 truncate " + TEXT, children: category.label || category.id }),
-            _jsx("span", { className: CAPTION, children: compact(category.tokens) + " tok" }),
-          ] }, category.id || category.label)) }),
-        ] })
-      : null,
+  return _jsx("div", { className: BLOCK_CLASS + " flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2", children: [
+    _jsx("span", { className: "text-sm font-semibold text-foreground", children: "Live context" }),
+    _jsx("span", { className: CAPTION, children: props.sessionLabel ? "focused: " + props.sessionLabel : "focused session unknown" }),
+    _jsx("span", { className: CAPTION, children: shownPct === null ? "-" : shownPct + "%" + (max ? " of " + compact(max) : "") + " window" }),
+    _jsx("span", { className: CAPTION, children: compact(used || 0) + " tok used" }),
+    _jsx("span", { className: CAPTION, children: model }),
   ] });
 }
 
 // -- attempts ----------------------------------------------------------------
 
-function groupTurns(turns) {
-  const order = [];
-  const byTurn = {};
-  for (let i = 0; i < turns.length; i++) {
-    const turn = turns[i];
-    const key = turn.turn_id || turn.api_request_id;
-    if (!byTurn[key]) {
-      byTurn[key] = [];
-      order.push(key);
-    }
-    byTurn[key].push(turn);
-  }
-  return order.map((key) => ({ turn_id: key, attempts: byTurn[key] }));
-}
-
-function TimelineView(props) {
+/** Flat list of attempts. Every row carries the attempt facts inline: time,
+ *  call number, model, status, sizes, duration. Clicking a row selects it and
+ *  the blocks below show what that attempt sent. */
+function AttemptsView(props) {
   const turns = props.turns || [];
   if (!turns.length) {
     return _jsx("div", { className: CAPTION, children: "No captured requests for this session yet." });
   }
-  const groups = groupTurns(turns);
-  return _jsx("div", { className: "grid gap-1.5 pb-2", children: groups.map((group) => _jsxs("details", { className: BLOCK_CLASS, children: [
-    _jsxs("summary", { className: "flex cursor-pointer items-center gap-2 px-2 py-1.5 " + TEXT, children: [
-      _jsx(Codicon, { name: group.attempts.length > 1 ? "sync" : "circle-filled" }),
-      _jsx("span", { className: "min-w-0 flex-1 truncate", children: fmtAt(group.attempts[0].started_at) }),
-      _jsx("span", { className: CAPTION, children: group.attempts.length + " attempt" + (group.attempts.length > 1 ? "s" : "") }),
-      _jsx("span", { className: CAPTION, children: group.attempts[0].status || "" }),
-    ] }),
-    _jsx("div", { className: "grid gap-0.5 px-1 pb-1", children: group.attempts.map((attempt) => _jsxs("button", {
-      className: ROW_CLASS + (props.selectedId === attempt.api_request_id ? " bg-(--chrome-action-hover)" : ""),
-      onClick: () => props.onSelect(attempt.api_request_id),
+  return _jsxs("div", { className: "grid gap-0.5 pb-2", children: [
+    _jsx("div", { className: "px-2 pb-1 " + CAPTION, children: "Click an attempt to show what it sent below." }),
+  ].concat(turns.map((turn) => {
+    const selected = props.selectedId === turn.api_request_id;
+    return _jsxs("button", {
+      className: ROW_CLASS + (selected ? " bg-(--chrome-action-hover)" : ""),
+      onClick: () => props.onSelect(turn.api_request_id),
       type: "button",
       children: [
-        _jsx("span", { className: "w-10 shrink-0 " + CAPTION, children: "#" + (attempt.api_call_count || 0) }),
-        _jsx("span", { className: "min-w-0 flex-1 truncate " + TEXT, children: attempt.model || "-" }),
-        _jsx("span", { className: CAPTION, children: attempt.status || "" }),
-        attempt.finish_reason ? _jsx("span", { className: CAPTION, children: attempt.finish_reason }) : null,
-        _jsx("span", { className: CAPTION, children: fmtDuration(attempt.duration_ms) }),
+        _jsx("span", { className: "w-24 shrink-0 " + CAPTION, children: fmtAt(turn.started_at) }),
+        _jsx("span", { className: "w-8 shrink-0 " + CAPTION, children: "#" + (turn.api_call_count || 0) }),
+        _jsx("span", { className: "min-w-0 flex-1 truncate " + TEXT, children: turn.model || "-" }),
+        _jsx("span", { className: CAPTION, children: turn.status || "" }),
+        typeof turn.tool_count === "number" ? _jsx("span", { className: CAPTION, children: turn.tool_count + " tools" }) : null,
+        typeof turn.message_count === "number" ? _jsx("span", { className: CAPTION, children: turn.message_count + " msgs" }) : null,
+        turn.finish_reason ? _jsx("span", { className: CAPTION, children: turn.finish_reason }) : null,
+        _jsx("span", { className: CAPTION, children: fmtDuration(turn.duration_ms) }),
+        selected ? _jsx("span", { className: "text-(--ui-accent)", children: "showing" }) : null,
       ],
-    }, attempt.api_request_id)) }),
-  ] }, group.turn_id)) });
+    }, turn.api_request_id);
+  })) });
 }
 
 // -- at a glance -------------------------------------------------------------
@@ -448,7 +430,10 @@ function SentSummary(props) {
   if (detail.started_at) bits.push(fmtAt(detail.started_at));
   if (detail.status) bits.push(detail.status);
   return _jsxs("div", { className: "flex flex-wrap gap-x-2 gap-y-1 pb-2 " + CAPTION, children: [
-    _jsx("span", { className: "text-(--ui-text-secondary)", children: "Sent to the model:" }),
+    _jsx("span", {
+      className: "text-(--ui-text-secondary)",
+      children: props.label ? props.label + ": sent to the model" : "Sent to the model:",
+    }),
   ].concat(bits.map((bit) => _jsx("span", { children: bit }, bit))) });
 }
 
@@ -555,17 +540,17 @@ function DiffBlock(props) {
       _jsxs("div", { className: "flex flex-wrap items-center gap-2", children: [
         _jsx("span", { className: CAPTION, children: "Left" }),
         _jsx("select", {
-          className: "rounded border border-(--border) bg-transparent px-1.5 py-1 text-xs text-foreground",
+          className: SELECT_CLASS,
           onChange: (event) => props.onLeft(event.target.value),
           value: left,
-          children: attempts.map((attempt) => _jsx("option", { value: attempt.api_request_id, children: "#" + (attempt.api_call_count || 0) + " " + (attempt.model || "") + " " + fmtAt(attempt.started_at) }, attempt.api_request_id)),
+          children: attempts.map((attempt) => _jsx("option", { className: OPTION_CLASS, value: attempt.api_request_id, children: "#" + (attempt.api_call_count || 0) + " " + (attempt.model || "") + " " + fmtAt(attempt.started_at) }, attempt.api_request_id)),
         }),
         _jsx("span", { className: CAPTION, children: "Right" }),
         _jsx("select", {
-          className: "rounded border border-(--border) bg-transparent px-1.5 py-1 text-xs text-foreground",
+          className: SELECT_CLASS,
           onChange: (event) => props.onRight(event.target.value),
           value: right,
-          children: attempts.map((attempt) => _jsx("option", { value: attempt.api_request_id, children: "#" + (attempt.api_call_count || 0) + " " + (attempt.model || "") + " " + fmtAt(attempt.started_at) }, attempt.api_request_id)),
+          children: attempts.map((attempt) => _jsx("option", { className: OPTION_CLASS, value: attempt.api_request_id, children: "#" + (attempt.api_call_count || 0) + " " + (attempt.model || "") + " " + fmtAt(attempt.started_at) }, attempt.api_request_id)),
         }),
       ] }),
       props.diffQuery.data
@@ -807,10 +792,11 @@ function ContextMonitorPage() {
     _jsx("h1", { className: "text-base font-semibold tracking-tight text-foreground", children: "Context Monitor" }),
     sessions.length
       ? _jsx("select", {
-          className: "max-w-[20rem] rounded border border-(--border) bg-transparent px-1.5 py-1 text-xs text-foreground",
+          className: "max-w-[20rem] " + SELECT_CLASS,
           onChange: (event) => setPinnedSid(event.target.value),
           value: sessionId || "",
           children: sessions.map((entry) => _jsx("option", {
+            className: OPTION_CLASS,
             value: entry.session_id,
             children: sessionOptionLabel(entry, titles, focusedSession ? focusedSession.session_id : null, children),
           }, entry.session_id)),
@@ -853,6 +839,8 @@ function ContextMonitorPage() {
 
   if (session) {
     const sessionTitle = titleFor(titles, session.session_id);
+    const showingAttempt = attempts.filter((attempt) => attempt.api_request_id === effectiveRid)[0];
+    const showingLabel = showingAttempt ? "Showing #" + (showingAttempt.api_call_count || 0) : null;
     body.push(_jsxs("section", { className: BLOCK_CLASS + " p-3", children: [
       _jsxs("div", { className: "flex flex-wrap items-baseline gap-x-2 gap-y-1 pb-2", children: [
         _jsx("div", { className: "text-sm font-semibold text-foreground", children: sessionTitle || "Captured session" }),
@@ -862,8 +850,8 @@ function ContextMonitorPage() {
           : null,
         _jsx("span", { className: CAPTION, children: compact(session.request_count) + " requests · " + fmtAt(session.last_activity) }),
       ] }),
-      _jsx(SentSummary, { detail: detailQ.data }),
-      _jsx(TimelineView, { onSelect: setSelectedRid, selectedId: effectiveRid, turns: turns }),
+      _jsx(AttemptsView, { onSelect: setSelectedRid, selectedId: effectiveRid, turns: turns }),
+      _jsx(SentSummary, { detail: detailQ.data, label: showingLabel }),
       _jsx("div", { className: "grid gap-1.5", children: [
         _jsx(SectionsBlock, { detail: detailQ.data }),
         _jsx(ToolsBlock, { detail: detailQ.data }),
@@ -886,14 +874,18 @@ function ContextMonitorPage() {
     titles: titles,
   }));
 
-  return _jsx("div", { className: "flex h-full min-h-0 flex-col overflow-y-auto overflow-x-hidden px-[clamp(1.25rem,4vw,4rem)] pb-8", children: [
-    header,
-    _jsxs("div", { className: "grid gap-3", children: body }),
-    _jsxs("div", { className: "flex items-center justify-between gap-3 pt-4 " + CAPTION, children: [
-      _jsx("span", { children: health ? compact((health.store || {}).requests || 0) + " requests, " + compact((health.store || {}).payload_bytes || 0) + " bytes stored locally" : "backend state unknown" }),
-      health && health.store && health.store.requests > 0
-        ? _jsx(LinkButton, { onClick: () => { if (window.confirm("Wipe all captured context data?")) void apiClear().then(() => queryClient.invalidateQueries({ queryKey: PREFIX })).catch(() => host.notify({ kind: "error", message: "Context Monitor: clear failed." })); }, children: "Clear stored data" })
-        : null,
+  // A readable measure on wide monitors: the content column is capped and
+  // centered, and each block fills that column as its own panel.
+  return _jsx("div", { className: "flex h-full min-h-0 flex-col overflow-y-auto overflow-x-hidden", children: [
+    _jsxs("div", { className: "mx-auto w-full max-w-5xl px-4 pb-8", children: [
+      header,
+      _jsxs("div", { className: "grid gap-3", children: body }),
+      _jsxs("div", { className: "flex items-center justify-between gap-3 pt-4 " + CAPTION, children: [
+        _jsx("span", { children: health ? compact((health.store || {}).requests || 0) + " requests, " + compact((health.store || {}).payload_bytes || 0) + " bytes stored locally" : "backend state unknown" }),
+        health && health.store && health.store.requests > 0
+          ? _jsx(LinkButton, { onClick: () => { if (window.confirm("Wipe all captured context data?")) void apiClear().then(() => queryClient.invalidateQueries({ queryKey: PREFIX })).catch(() => host.notify({ kind: "error", message: "Context Monitor: clear failed." })); }, children: "Clear stored data" })
+          : null,
+      ] }),
     ] }),
   ] });
 }
@@ -942,6 +934,7 @@ export default {
 // exports exist so tests/js/run.mjs can exercise the pure logic and shallow
 // components without a React runtime.
 export const __test = {
+  AttemptsView,
   ContextMonitorPage,
   DiffBlock,
   LiveStrip,
@@ -956,7 +949,6 @@ export const __test = {
   compact,
   estTokens,
   fmtDuration,
-  groupTurns,
   messageChars,
   qs,
   resolveSession,

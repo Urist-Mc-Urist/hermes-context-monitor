@@ -17,7 +17,8 @@ the marketplace submission steps. The catalog entry lives at
 - Section-level breakdown of the system prompt with token estimates.
 - Tool and message views with sizes and expandable raw content.
 - A single page that opens on the last active session. Conversation titles
-  label sessions when the host exposes them.
+  label sessions when the host exposes them. Every attempt row carries its
+  facts inline.
 - Diff between any two attempts, with prompt-cache impact notes.
 - Live category numbers from the core breakdown RPC, even before the first
   capture lands.

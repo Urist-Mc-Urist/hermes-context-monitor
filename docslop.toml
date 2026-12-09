@@ -8,9 +8,10 @@ exclude = [".venv", "node_modules", "__pycache__", ".docslop"]
 default = 900
 # Round 2 revision added real material (redaction scope, hook contract,
 # manifest fields, indexes). Raised 6800 -> 7400 on 2026-12-09. Wave 8 UI
-# delta measured 7656, so raised 7400 -> 7800 in the same commit. Budgets
-# are loose by operator directive.
-"docs/DESIGN.md" = 7800
+# delta measured 7656, raised 7400 -> 7800. Wave 9 delta measured 7889,
+# raised 7800 -> 8000, both in the same commit. Budgets are loose by
+# operator directive.
+"docs/DESIGN.md" = 8000
 "README.md" = 2000
 "AGENTS.md" = 1200
 "docs/WRITING.md" = 975

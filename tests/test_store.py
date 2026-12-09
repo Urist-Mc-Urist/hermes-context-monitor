@@ -229,6 +229,9 @@ def test_list_turns(tmp_path):
                                started_at=base + 1))
     turns = store.list_turns(SESSION)
     assert [turn["api_request_id"] for turn in turns] == ["req-1", "req-2"]
+    # The attempt rows carry the size counts so the UI rows show them.
+    assert turns[0]["message_count"] == 2
+    assert turns[0]["tool_count"] == 1
 
 
 def test_reader_sees_writer(tmp_path):

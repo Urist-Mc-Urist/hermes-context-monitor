@@ -516,6 +516,20 @@ names, message count, prompt size, and the host token estimate. The live strip
 is one line naming the focused session it describes, and its categories
 collapse. Hover styling applies only to clickable rows.
 
+Superseded by the wave 9 delta below: the live strip has no categories
+dropdown.
+
+Delta 2026-12-09, wave 9: operator feedback round two refined the same page.
+The live strip is one flat panel. Its categories dropdown is gone. Category
+numbers stay in the sections block. Selects carry explicit theme colors. The
+desktop shell pins color-scheme to light, so native select popups do not
+follow the app dark theme. The attempts list is flat: each row carries time,
+call number, model, status, tool and message counts, and duration. Clicking a
+row selects the attempt, and the summary row names it. The nested turn groups
+are gone. `list_turns` returns `message_count` and `tool_count` so rows can
+show both. On wide monitors the content column caps at max-w-5xl and centers,
+and every block fills that column.
+
 ## Implementation waves
 
 | Wave | Content | Gate |
@@ -529,6 +543,7 @@ collapse. Hover styling applies only to clickable rows.
 | 6 | Final review fixes: storage caps, redaction scope, FTS dedupe, docs | pytest green, validate green, docslop green |
 | 7 | Round 4 fixes: sections cap reservation, search dedupe, tuple redaction | pytest green, validate green, docslop green |
 | 8 | UI redesign: single page, session titles, at-a-glance summary | harness green, validate green, docslop green |
+| 9 | UI round two: flat attempt rows, theme-safe selects, capped column | harness green, validate green, docslop green |
 
 The desktop surface lint runs inside `hermes plugins validate`
 (`hermes_cli/plugin_validate_desktop.py`), so wave 3 runs the same command as
