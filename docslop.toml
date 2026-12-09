@@ -1,0 +1,21 @@
+# docslop configuration for hermes-context-monitor.
+#
+# Budget rows are sized from measured token counts: docslop docs tokens.
+# A row is raised in the same commit that adds the material that overflowed it.
+exclude = [".venv", "node_modules", "__pycache__", ".docslop"]
+
+[budgets]
+default = 900
+"docs/DESIGN.md" = 6800
+"README.md" = 2000
+"AGENTS.md" = 1200
+"docs/WRITING.md" = 975
+"docs/TOKEN_BUDGET.md" = 525
+
+[docs]
+heading_depth = 3
+max_sentence_words = 40
+max_paragraph_chars = 700
+
+[html]
+max_prose = 220

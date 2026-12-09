@@ -1,0 +1,42 @@
+# Hermes Context Monitor
+
+A Hermes Desktop plugin that shows exactly what is sent to the model on every
+turn: the full system prompt, every tool schema, every message, with per-section
+token accounting. Capture runs through the public observer hooks, storage stays
+on the local machine, and the UI is native to the desktop app.
+
+Status: design phase. See `docs/DESIGN.md` for the full design, and
+`docs/SUBMISSION.md` (once written) for the marketplace submission steps.
+
+## Features
+
+- Exact request capture on every provider attempt, including retries,
+  auxiliary calls, and subagent sessions.
+- Section-level breakdown of the system prompt with token estimates.
+- Tool and message views with sizes and expandable raw content.
+- Diff between any two attempts, with prompt-cache impact notes.
+- Live category numbers from the core breakdown RPC, even before the first
+  capture lands.
+
+## Privacy
+
+Local storage only. This plugin makes no network calls. Telemetry stays off.
+Credential access stays out. Stored content passes a pattern redaction pass
+by default. Retention caps bound disk growth, and a clear action is one user
+gesture. See docs/DESIGN.md.
+
+## Install
+
+Not published yet. Development install:
+
+```bash
+cp -r . ~/.hermes/plugins/hermes-context-monitor
+hermes plugins enable hermes-context-monitor
+```
+
+Then enable the Desktop half in Settings, then Plugins, and open the
+Context Monitor page.
+
+## License
+
+MIT. See LICENSE.
