@@ -552,6 +552,29 @@ hook, registered as the eighth hook. The store gains a compactions table. It
 is pruned by the age cap and wiped by clear. The route
 `/sessions/{sid}/compactions` serves the panel.
 
+Superseded by the wave 11 delta below: the at-a-glance row and the
+session-titled panel header are gone. Panels tile a fixed grid, and rows
+carry every fact inline.
+
+Delta 2026-12-09, wave 11: operator feedback round four. The page fills the
+viewport with a fixed grid. Panels tile the grid areas and scroll inside
+their own bounds. The page itself never scrolls. Styling is self-contained.
+The desktop build compiles Tailwind only from the app's own sources.
+Plugin-only utility classes never compile. The session select stayed light
+in dark mode. The page renders its own stylesheet scoped under `.ctxmon`.
+The stylesheet reads the app's theme variables, which switch with dark mode.
+The select mirrors the app theme via `color-scheme`. The attempts panel is
+titled "Requests sent to the model". Each row carries the full answer
+inline: call number, time, tools, messages, prompt size with token estimate,
+host estimate, model, status, duration. No click is needed to read a row.
+`list_turns` returns `request_char_count` and `approx_input_tokens` for
+this. Clicking a row still selects it for the detail panels. The messages,
+sections, and tools panels expand the clicked row's content in place. One
+item is open at a time. The page remounts them per attempt.
+`list_compactions` matches on either side of the session id pair, because a
+rotated commit moves the transcript. The hook records compactions only while
+the plugin is loaded. Earlier events are not recoverable.
+
 ## Implementation waves
 
 | Wave | Content | Gate |
@@ -567,6 +590,7 @@ is pruned by the age cap and wiped by clear. The route
 | 8 | UI redesign: single page, session titles, at-a-glance summary | harness green, validate green, docslop green |
 | 9 | UI round two: flat attempt rows, theme-safe selects, capped column | harness green, validate green, docslop green |
 | 10 | UI round three: panels, compactions panel, diff removed | pytest green, harness green, validate green, docslop green |
+| 11 | UI round four: fixed grid, inline row facts, self-contained styling | pytest green, harness green, validate green, docslop green |
 
 The desktop surface lint runs inside `hermes plugins validate`
 (`hermes_cli/plugin_validate_desktop.py`), so wave 3 runs the same command as

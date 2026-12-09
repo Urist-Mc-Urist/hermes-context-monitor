@@ -234,6 +234,8 @@ def test_list_turns(tmp_path):
     # The attempt rows carry the size counts so the UI rows show them.
     assert turns[0]["message_count"] == 2
     assert turns[0]["tool_count"] == 1
+    assert turns[0]["request_char_count"] == 500
+    assert turns[0]["approx_input_tokens"] == 100
 
 
 def test_compaction_roundtrip(tmp_path):
@@ -248,6 +250,17 @@ def test_compaction_roundtrip(tmp_path):
     assert rows[0]["before_tokens"] == 100
     assert rows[0]["messages_removed"] == 3
     assert store.list_compactions("other-session") == []
+
+
+def test_compactions_match_rotated_session(tmp_path):
+    """A rotated commit moves the transcript to a new session id. The event
+    records both ids, and either side of the pair must match."""
+    store = make_store(tmp_path, retention_days=365)
+    store.insert_compaction({"session_id": "new-sid", "old_session_id": SESSION,
+                             "kind": "summarize", "at": time.time()})
+    assert len(store.list_compactions(SESSION)) == 1
+    assert len(store.list_compactions("new-sid")) == 1
+    assert store.list_compactions("unrelated") == []
 
 
 def test_compaction_requires_session(tmp_path):

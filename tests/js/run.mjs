@@ -3,7 +3,7 @@
 // Runs desktop/plugin.js (copied here by tests/test_desktop_js.py) against
 // stub @hermes/plugin-sdk and react packages in tests/js/node_modules.
 // Checks: registration shape, palette navigation, pure logic, session
-// mapping, title mapping, the at-a-glance summary, shallow page renders,
+// mapping, title mapping, the inline attempt facts, shallow page renders,
 // the panels, the live strip, status chip, and the socket accelerator.
 //
 // Usage: node tests/js/run.mjs   (exit 0 and a final "OK <n>" on success)
@@ -145,23 +145,42 @@ check('resolveSession match order', () => {
 check('attempt rows carry the facts inline', () => {
   const t = __test;
   const tree = t.AttemptsPanel({
-    detail: { api_call_count: 2, tools: [], messages: [], system_prompt: '' },
     onSelect: () => {},
     selectedId: 'r2',
     session: { request_count: 2, session_id: SID, last_activity: 10.0 },
     titles: {},
     turns: [
-      { api_request_id: 'r1', api_call_count: 1, status: 'ok', started_at: 10.0, model: 'm', tool_count: 3, message_count: 12, duration_ms: 1500 },
+      { api_request_id: 'r1', api_call_count: 1, status: 'ok', started_at: 10.0, model: 'm', tool_count: 3, message_count: 12, duration_ms: 1500, request_char_count: 22300, approx_input_tokens: 5600 },
       { api_request_id: 'r2', api_call_count: 2, status: 'ok', started_at: 11.0, model: 'm', duration_ms: 800 },
     ],
   });
   const text = JSON.stringify(tree);
+  assert(text.indexOf('#2') >= 0, 'call number missing');
+  assert(text.indexOf('sent to the model') >= 0, 'row label missing');
   assert(text.indexOf('3 tools') >= 0, 'tool count missing');
-  assert(text.indexOf('12 msgs') >= 0, 'message count missing');
+  assert(text.indexOf('12 messages') >= 0, 'message count missing');
+  assert(text.indexOf('~22.3k chars prompt (~5.6k tok est.)') >= 0, 'prompt size missing');
+  assert(text.indexOf('host ~5.6k tok') >= 0, 'host estimate missing');
   assert(text.indexOf('1.5s') >= 0, 'duration missing');
   assert(text.indexOf('2 attempts') >= 0, 'attempt count missing');
-  assert(text.indexOf('max-h-64') >= 0, 'row list must scroll inside the panel');
-  assert(text.indexOf('"SentSummary"') >= 0, 'summary row must sit inside the panel');
+  assert(text.indexOf('ctxmon-rowlist') >= 0, 'row list must scroll inside the panel');
+  assert(text.indexOf('Requests sent to the model') >= 0, 'panel title missing');
+});
+
+check('attempt facts answer what is sent', () => {
+  const t = __test;
+  const facts = t.attemptFacts({
+    tool_count: 2, message_count: 1, request_char_count: 400,
+    approx_input_tokens: 4321, model: 'test-model',
+  });
+  assert.deepStrictEqual(facts, [
+    'sent to the model', '2 tools', '1 message',
+    '~400 chars prompt (~100 tok est.)', 'host ~4.3k tok', 'test-model',
+  ]);
+  const singular = t.attemptFacts({ tool_count: 1, message_count: 1 });
+  assert(singular.indexOf('1 tool') >= 0, 'singular tool label missing');
+  assert(singular.indexOf('1 message') >= 0, 'singular message label missing');
+  assert.deepStrictEqual(t.attemptFacts({}), ['sent to the model']);
 });
 
 check('tool field extraction, flat and nested', () => {
@@ -202,31 +221,6 @@ check('title mapping from persisted sessions', () => {
   assert.deepStrictEqual(t.childMap(null), {});
 });
 
-check('SentSummary answers what is sent at a glance', () => {
-  const t = __test;
-  assert(JSON.stringify(t.SentSummary({ detail: null })).indexOf('Loading capture') >= 0, 'loading state missing');
-  const text = JSON.stringify(t.SentSummary({
-    detail: {
-      tools: [{ name: 'terminal' }, { name: 'read_file' }],
-      messages: [{ role: 'user', content: 'hi' }],
-      system_prompt: 'x'.repeat(100),
-      approx_input_tokens: 4321,
-      model: 'test-model',
-      started_at: 10.0,
-      status: 'ok',
-    },
-  }));
-  assert(text.indexOf('Sent to the model') >= 0, 'label missing');
-  assert(text.indexOf('2 tools (terminal, read_file)') >= 0, 'tool names missing');
-  assert(text.indexOf('1 message') >= 0, 'message count missing');
-  assert(text.indexOf('4.3k tok input') >= 0, 'host token estimate missing');
-  assert(text.indexOf('test-model') >= 0, 'model missing');
-  const withCall = JSON.stringify(t.SentSummary({
-    detail: { api_call_count: 7, tools: [], messages: [], system_prompt: '' },
-  }));
-  assert(withCall.indexOf('#7 sent to the model') >= 0, 'call number label missing');
-});
-
 check('session label prefers the title', () => {
   const t = __test;
   const titles = { [SID]: 'My conversation' };
@@ -261,7 +255,7 @@ check('page renders the single page for the last active session', () => {
     },
     ['hermes-context-monitor:turns:' + SID]: {
       data: { session_id: SID, turns: [
-        { api_request_id: 'r1', turn_id: 't1', api_call_count: 1, retry_count: 0, status: 'ok', started_at: 10.0, model: 'test-model', tool_count: 1, message_count: 2 },
+        { api_request_id: 'r1', turn_id: 't1', api_call_count: 1, retry_count: 0, status: 'ok', started_at: 10.0, model: 'test-model', tool_count: 1, message_count: 2, request_char_count: 400, approx_input_tokens: 100 },
       ] },
       error: null,
     },
@@ -303,10 +297,25 @@ check('page renders the single page for the last active session', () => {
   // The detail record reaches the panels as props. Panel titles render
   // inside the panel components, checked in the panels test below.
   assert(text.indexOf('terminal') >= 0, 'detail record missing from panels');
+  assert(text.indexOf('"AttemptsPanel"') >= 0, 'attempts panel missing');
   assert(text.indexOf('"CompactionsPanel"') >= 0, 'compactions panel missing');
   assert(text.indexOf('token_threshold') >= 0, 'compaction reason missing');
+  assert(text.indexOf('ctxmon-grid') >= 0, 'grid layout missing');
+  assert(text.indexOf('ctxmon-footer') >= 0, 'footer missing');
   assert(text.indexOf('"details"') < 0, 'nested dropdowns must be gone');
   assert(text.indexOf('SegmentedControl') < 0, 'tab control must be gone');
+});
+
+check('page ships its own theme-aware stylesheet', () => {
+  const css = __test.PLUGIN_CSS;
+  assert(css.indexOf('.ctxmon {') >= 0, 'root rule missing');
+  assert(css.indexOf('color-scheme: light') >= 0, 'light scheme missing');
+  assert(css.indexOf('color-scheme: dark') >= 0, 'dark scheme missing');
+  assert(css.indexOf('grid-template-areas') >= 0, 'grid layout missing');
+  assert(css.indexOf('overflow-y: auto') >= 0, 'panel scroll missing');
+  assert(css.indexOf('var(--dt-border)') >= 0, 'theme border missing');
+  assert(css.indexOf('var(--chrome-action-hover)') >= 0, 'hover token missing');
+  assert(css.indexOf('var(--ui-text-primary)') >= 0, 'theme text missing');
 });
 
 check('panels render titles and counts, no nested dropdowns', () => {

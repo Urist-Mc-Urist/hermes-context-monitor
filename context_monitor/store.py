@@ -426,7 +426,7 @@ class Store:
             rows = conn.execute(
                 "SELECT api_request_id, turn_id, api_call_count, retry_count, status, "
                 "started_at, ended_at, duration_ms, model, finish_reason, "
-                "message_count, tool_count "
+                "message_count, tool_count, request_char_count, approx_input_tokens "
                 "FROM requests WHERE session_id = ? ORDER BY started_at ASC",
                 (session_id,)).fetchall()
             return [dict(row) for row in rows]
@@ -434,14 +434,17 @@ class Store:
             conn.close()
 
     def list_compactions(self, session_id):
-        """Compaction events for one session, oldest first."""
+        """Compaction events for one session, oldest first. A compaction can
+        record the session it was stored under or the session id it replaced
+        (a rotated commit moves the transcript), so both sides match."""
         conn = self._reader()
         try:
             rows = conn.execute(
                 "SELECT id, session_id, old_session_id, kind, reason, "
                 "before_tokens, after_tokens, messages_removed, at "
-                "FROM compactions WHERE session_id = ? ORDER BY at ASC",
-                (session_id,)).fetchall()
+                "FROM compactions WHERE session_id = ? OR old_session_id = ? "
+                "ORDER BY at ASC",
+                (session_id, session_id)).fetchall()
             return [dict(row) for row in rows]
         finally:
             conn.close()
