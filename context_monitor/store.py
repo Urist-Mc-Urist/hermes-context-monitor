@@ -396,3 +396,45 @@ class Store:
             }
         finally:
             conn.close()
+
+    # -- read helpers for the dashboard backend ----------------------------
+
+    def fingerprint(self):
+        """(count, max started_at). Change detection across processes."""
+        conn = self._reader()
+        try:
+            row = conn.execute(
+                "SELECT COUNT(*), COALESCE(MAX(started_at), 0) FROM requests").fetchone()
+            return (int(row[0]), float(row[1]))
+        finally:
+            conn.close()
+
+    def list_links(self):
+        """Distinct child links from subagent hooks, for session grouping."""
+        conn = self._reader()
+        try:
+            rows = conn.execute(
+                "SELECT DISTINCT parent_session_id, child_session_id, "
+                "child_subagent_id, child_role FROM requests "
+                "WHERE child_session_id IS NOT NULL AND child_session_id != '' "
+                "ORDER BY child_session_id").fetchall()
+            return [dict(row) for row in rows]
+        finally:
+            conn.close()
+
+    def briefs(self, api_request_ids):
+        """Lightweight metadata rows for search results. No payload columns."""
+        ids = [rid for rid in api_request_ids if rid]
+        if not ids:
+            return []
+        placeholders = ", ".join("?" for _ in ids)
+        conn = self._reader()
+        try:
+            rows = conn.execute(
+                "SELECT api_request_id, session_id, turn_id, model, status, "
+                "started_at, message_count, tool_count, approx_input_tokens "
+                "FROM requests WHERE api_request_id IN (%s)" % placeholders,
+                ids).fetchall()
+            return [dict(row) for row in rows]
+        finally:
+            conn.close()

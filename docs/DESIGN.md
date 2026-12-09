@@ -159,7 +159,7 @@ worker thread: queue -> store write (SQLite) -> socket broadcast
 - The bundled build measured FTS5 available, sqlite 3.53.1. A LIKE fallback
   guards non-bundled builds.
 - Retention prunes on write. Defaults keep 500 requests or 7 days, whichever
-  binds first. `store.max_total_bytes` caps stored payload bytes at 500 MiB,
+  binds first. `max_total_bytes` caps stored payload bytes at 500 MiB,
   pruned oldest-first. One request stores at most 1 MiB. Larger payloads
   store truncated with a `truncated` flag.
 - The FTS index duplicates message text, and WAL adds transient files. Total
@@ -239,7 +239,7 @@ Degradation ladder:
 |---|---|
 | Backend enabled, captures present | Full views |
 | Backend enabled, first run, capture on | Breakdown numbers plus a first-run notice naming what is stored |
-| Backend enabled, capture disabled | Notice naming `capture.enabled` with the settings path |
+| Backend enabled, capture disabled | Notice naming `capture_enabled` with the settings path |
 | Backend enabled, store error | Notice, no crash |
 | Backend disabled | Notice naming the disabled half with an enable action |
 | Remote gateway without the backend route | Breakdown numbers plus a notice |
@@ -383,17 +383,19 @@ The UI always keeps the session browser reachable as the fallback.
 
 ## Configuration
 
-`config_schema` keys, all non-secret:
+`config_schema` keys, all non-secret. Flat leaf names under
+`plugins.entries.<id>.settings`, matching plugin.yaml and the Desktop
+settings form (`website/docs/developer-guide/plugins/index.md:809`):
 
 | Key | Default | Meaning |
 |---|---|---|
-| `capture.enabled` | true | Register hooks and store records |
-| `retention.requests` | 500 | Max stored requests |
-| `retention.days` | 7 | Max record age in days |
-| `store.max_request_bytes` | 1048576 | Per-request payload cap |
-| `store.max_total_bytes` | 524288000 | Total stored payload bytes cap, 500 MiB |
-| `redact.enabled` | true | Pattern redaction pass |
-| `ui.refetch_busy_ms` | 5000 | Busy poll floor |
+| `capture_enabled` | true | Register hooks and store records |
+| `retention_requests` | 500 | Max stored requests |
+| `retention_days` | 7 | Max record age in days |
+| `max_request_bytes` | 1048576 | Per-request payload cap |
+| `max_total_bytes` | 524288000 | Total stored payload bytes cap, 500 MiB |
+| `redact_enabled` | true | Pattern redaction pass |
+| `refetch_busy_ms` | 5000 | Busy poll floor |
 
 `requires_env`: none. No credentials of any kind. Capture defaults on, and
 enabling the plugin is the consent step; the first-run notice names what is
@@ -447,6 +449,10 @@ registers the hooks.
 |---|---|---|---|---|
 | 1 | 2026-12-09 | facts and seams; implementability | approve-with-fixes | 3 MAJOR, 11 MINOR, 5 NIT, all applied |
 | 2 | 2026-12-09 | security/privacy/UX; implementation readiness | approve-with-fixes | 3 MAJOR, 14 MINOR, 2 NIT, all applied |
+
+Delta 2026-12-09, wave 2: the Configuration table now lists the flat leaf
+keys that plugin.yaml and the round 2 decision settled on. The first draft
+carried dotted paths. No other direction change.
 
 ## Implementation waves
 

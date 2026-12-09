@@ -150,3 +150,34 @@ def test_reader_sees_writer(tmp_path):
     reader = Store(db_path=path)
     writer.insert(sample_record())
     assert reader.get("req-1") is not None
+
+
+def test_fingerprint_changes_on_insert(tmp_path):
+    store = make_store(tmp_path)
+    before = store.fingerprint()
+    store.insert(sample_record(started_at=time.time()))
+    after = store.fingerprint()
+    assert before != after
+    assert after[0] == 1
+
+
+def test_list_links(tmp_path):
+    store = make_store(tmp_path)
+    store.insert(sample_record(rid="req-1", child_session_id="child-1",
+                               parent_session_id="parent-1",
+                               child_subagent_id="sub-1", child_role="leaf"))
+    store.insert(sample_record(rid="req-2"))
+    links = store.list_links()
+    assert len(links) == 1
+    assert links[0]["child_session_id"] == "child-1"
+    assert links[0]["parent_session_id"] == "parent-1"
+
+
+def test_briefs_exclude_payload(tmp_path):
+    store = make_store(tmp_path)
+    store.insert(sample_record(rid="req-1", system_prompt="long prompt"))
+    rows = store.briefs(["req-1", "missing"])
+    assert len(rows) == 1
+    assert rows[0]["api_request_id"] == "req-1"
+    assert "system_prompt" not in rows[0]
+    assert store.briefs([]) == []

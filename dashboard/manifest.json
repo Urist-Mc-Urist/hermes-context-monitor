@@ -1,0 +1,13 @@
+{
+  "name": "hermes-context-monitor",
+  "label": "Context Monitor",
+  "description": "Backend for the context monitor: shows exactly what Hermes sends to the model on each turn. Local storage only, no network calls.",
+  "icon": "Eye",
+  "version": "0.1.0",
+  "tab": {
+    "path": "/context-monitor",
+    "position": "after:config",
+    "hidden": true
+  },
+  "api": "plugin_api.py"
+}
