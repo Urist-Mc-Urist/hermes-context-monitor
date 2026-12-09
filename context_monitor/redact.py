@@ -46,6 +46,8 @@ def redact_value(value):
         return redact(value)[0]
     if isinstance(value, list):
         return [redact_value(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(redact_value(item) for item in value)
     if isinstance(value, dict):
         return {key: redact_value(item) for key, item in value.items()}
     return value

@@ -114,6 +114,9 @@ def test_byte_cap_enforced_with_cjk(tmp_path):
     record = store.get("req-1")
     assert record["truncated"] == 1
     assert record["stored_payload_bytes"] <= 500
+    # Byte-exact bound. A character-counting trim would store ~480 chars,
+    # about 1440 bytes, and fail this assertion.
+    assert len(record["system_prompt"].encode("utf-8")) <= 500
 
 
 def test_same_rid_reinsert_dedupes_fts(tmp_path):
@@ -130,6 +133,28 @@ def test_same_rid_reinsert_dedupes_fts(tmp_path):
     finally:
         conn.close()
     assert count == 1
+
+
+def test_sections_count_toward_cap(tmp_path):
+    """The sections column duplicates prompt text; the cap counts it."""
+    store = make_store(tmp_path, max_request_bytes=1000)
+    prompt = "# Project Context\n" + "r" * 450
+    store.insert(sample_record(system_prompt=prompt, messages=[], tools=[]))
+    record = store.get("req-1")
+    assert record["stored_payload_bytes"] <= 1000
+
+
+def test_search_dedupes_legacy_fts_rows(tmp_path):
+    """A pre-fix install may hold duplicate FTS rows for one rid."""
+    store = make_store(tmp_path)
+    store.insert(sample_record(rid="req-1", system_prompt="dedupe marker text"))
+    conn = sqlite3.connect(store.db_path)
+    with conn:
+        conn.execute(
+            "INSERT INTO requests_fts (api_request_id, content_text) "
+            "VALUES (?, ?)", ("req-1", "dedupe marker text"))
+    conn.close()
+    assert store.search("dedupe marker text") == ["req-1"]
 
 
 def test_prune_count_cap(tmp_path):

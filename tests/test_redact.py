@@ -89,3 +89,11 @@ def test_redact_value_non_string_leaves():
     assert redact_value(42) == 42
     assert redact_value(None) is None
     assert redact_value(True) is True
+
+
+def test_redact_value_tuple():
+    key = "sk-" + "abcdEF1234ghiJKL56abcd"
+    out = redact_value(("a", key))
+    assert isinstance(out, tuple)
+    assert key not in out[1]
+    assert "[redacted:openai_key]" in out[1]

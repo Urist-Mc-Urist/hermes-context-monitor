@@ -266,13 +266,13 @@ class Store:
             return total
 
         payload = dict(payload)
-        if size(payload) <= self.max_request_bytes:
+        if size(payload) + sections_len <= self.max_request_bytes:
             return payload, False
         payload["body"] = None
-        if size(payload) <= self.max_request_bytes:
+        if size(payload) + sections_len <= self.max_request_bytes:
             return payload, True
         payload["tools"] = []
-        if size(payload) <= self.max_request_bytes:
+        if size(payload) + sections_len <= self.max_request_bytes:
             return payload, True
         # Keep the newest messages that fit, then trim the prompt to the rest.
         messages = payload.get("messages") or []
@@ -412,7 +412,7 @@ class Store:
                 # parses as column references and raises "no such column".
                 phrase = '"' + query.replace('"', '') + '"'
                 rows = conn.execute(
-                    "SELECT f.api_request_id FROM requests_fts f "
+                    "SELECT DISTINCT f.api_request_id FROM requests_fts f "
                     "JOIN requests r ON r.api_request_id = f.api_request_id "
                     "WHERE f.content_text MATCH ? LIMIT ?",
                     (phrase, limit)).fetchall()

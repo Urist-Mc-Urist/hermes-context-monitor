@@ -162,6 +162,10 @@ worker thread: queue -> store write (SQLite) -> socket broadcast
   binds first. `max_total_bytes` caps stored payload bytes at 500 MiB,
   pruned oldest-first. One request stores at most 1 MiB. Larger payloads
   store truncated with a `truncated` flag.
+- The cap reserves room for the sections column on every path. Two corners
+  stay documented instead of fixed: a cap smaller than the sections column
+  itself stores above the cap, and a cap below the empty-payload floor
+  stores at the floor. The count and total caps bound both.
 - The FTS index duplicates message text, and WAL adds transient files. Total
   disk use can exceed the payload cap by the index share.
 - WAL mode, `busy_timeout` 5000 ms. One writer thread in the agent process.
@@ -452,6 +456,7 @@ registers the hooks.
 | 1 | 2026-12-09 | facts and seams; implementability | approve-with-fixes | 3 MAJOR, 11 MINOR, 5 NIT, all applied |
 | 2 | 2026-12-09 | security/privacy/UX; implementation readiness | approve-with-fixes | 3 MAJOR, 14 MINOR, 2 NIT, all applied |
 | 3 | 2026-12-09 | shipped-tree code/security; docs/submission readiness | fix-first | 2 MAJOR, 8 MINOR, 2 NIT, all applied |
+| 4 | 2026-12-09 | wave 6 verification; regression hunt | ship | 1 MINOR, 4 NIT, all applied |
 
 Delta 2026-12-09, wave 2: the Configuration table now lists the flat leaf
 keys that plugin.yaml and the round 2 decision settled on. The first draft
@@ -483,6 +488,17 @@ selection on session switch, and the clear gesture surfaces failures. The
 marker table drops the platform hints row the classifier never emits and is
 documented as a code constant.
 
+Delta 2026-12-09, round 4: the verification review confirmed all wave 6
+fixes closed and found one storage gap and four nits, all applied in wave 7.
+The per-request cap now reserves room for the sections column on every
+early-return path, so the sections text duplication cannot push stored bytes
+past the cap. Search dedupes FTS ids, so duplicate rows left by a pre-fix
+install do not inflate result counts. The pattern pass reaches tuples. The
+CJK cap test gained a byte-exact bound that character counting would miss.
+Two corners stay documented instead of fixed: a cap smaller than the sections
+column stores above the cap, and a cap below the empty-payload floor stores
+at the floor.
+
 ## Implementation waves
 
 | Wave | Content | Gate |
@@ -494,6 +510,7 @@ documented as a code constant.
 | 4 | Packaging: dashboard manifest, catalog entry, README | validate green |
 | 5 | Live verification on this machine | DB shows live captures, mapping measurements (a)-(c) recorded, live latency measured, logs clean |
 | 6 | Final review fixes: storage caps, redaction scope, FTS dedupe, docs | pytest green, validate green, docslop green |
+| 7 | Round 4 fixes: sections cap reservation, search dedupe, tuple redaction | pytest green, validate green, docslop green |
 
 The desktop surface lint runs inside `hermes plugins validate`
 (`hermes_cli/plugin_validate_desktop.py`), so wave 3 runs the same command as
