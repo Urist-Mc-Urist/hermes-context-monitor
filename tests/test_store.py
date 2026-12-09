@@ -1,0 +1,152 @@
+"""Store tests: write, read, prune, FTS fallback, size cap, total cap."""
+
+import time
+
+from context_monitor.store import Store
+
+SESSION = "20261209_120000_aaaa"
+
+
+def make_store(tmp_path, **kwargs):
+    return Store(db_path=tmp_path / "test.db", **kwargs)
+
+
+def sample_record(rid="req-1", session_id=SESSION, **over):
+    record = {
+        "api_request_id": rid,
+        "session_id": session_id,
+        "turn_id": "turn-1",
+        "task_id": "task-1",
+        "api_call_count": 1,
+        "retry_count": 0,
+        "platform": "cli",
+        "model": "test-model",
+        "provider": "test",
+        "base_url": "",
+        "api_mode": "chat",
+        "message_count": 2,
+        "tool_count": 1,
+        "approx_input_tokens": 100,
+        "request_char_count": 500,
+        "max_tokens": 4096,
+        "started_at": time.time(),
+        "status": "pending",
+        "system_prompt": "# Project Context\nrules",
+        "messages": [{"role": "user", "content": "hello"}],
+        "tools": [{"name": "read_file", "description": "read a file"}],
+    }
+    record.update(over)
+    return record
+
+
+def test_init_creates_schema(tmp_path):
+    store = make_store(tmp_path)
+    stats = store.stats()
+    assert stats["schema_version"] == 1
+    assert stats["requests"] == 0
+
+
+def test_insert_and_get_roundtrip(tmp_path):
+    store = make_store(tmp_path)
+    store.insert(sample_record())
+    record = store.get("req-1")
+    assert record is not None
+    assert record["session_id"] == SESSION
+    assert record["system_prompt"] == "# Project Context\nrules"
+    assert record["messages"][0]["content"] == "hello"
+    assert record["tools"][0]["name"] == "read_file"
+
+
+def test_insert_without_id_raises(tmp_path):
+    store = make_store(tmp_path)
+    try:
+        store.insert(sample_record(rid=""))
+        raise AssertionError("expected ValueError")
+    except ValueError:
+        pass
+
+
+def test_usage_merge(tmp_path):
+    store = make_store(tmp_path)
+    store.insert(sample_record())
+    assert store.update("req-1", status="ok", usage={"prompt_tokens": 123},
+                        finish_reason="stop")
+    record = store.get("req-1")
+    assert record["status"] == "ok"
+    assert record["usage"]["prompt_tokens"] == 123
+
+
+def test_size_cap_truncates(tmp_path):
+    store = make_store(tmp_path, max_request_bytes=300)
+    store.insert(sample_record(system_prompt="y" * 5000, messages=[], tools=[]))
+    record = store.get("req-1")
+    assert record["truncated"] == 1
+    assert record["system_prompt"].endswith("[truncated]")
+    assert record["stored_payload_bytes"] <= 300
+
+
+def test_prune_count_cap(tmp_path):
+    store = make_store(tmp_path, retention_requests=2, retention_days=365)
+    base = time.time()
+    for i in range(5):
+        store.insert(sample_record(rid="req-%d" % i, started_at=base + i))
+    assert store.get("req-4") is not None
+    assert store.get("req-0") is None
+    assert store.list_sessions()[0]["request_count"] == 2
+
+
+def test_prune_age_cap(tmp_path):
+    store = make_store(tmp_path, retention_requests=100, retention_days=1)
+    store.insert(sample_record(rid="old", started_at=time.time() - 2 * 86400))
+    store.insert(sample_record(rid="new", started_at=time.time()))
+    assert store.get("old") is None
+    assert store.get("new") is not None
+
+
+def test_prune_total_bytes(tmp_path):
+    store = make_store(tmp_path, retention_requests=100, retention_days=365,
+                       max_total_bytes=600)
+    base = time.time()
+    for i in range(4):
+        store.insert(sample_record(rid="req-%d" % i, started_at=base + i,
+                                   system_prompt="z" * 400))
+    assert store.stats()["payload_bytes"] <= 600
+
+
+def test_fts_search(tmp_path):
+    store = make_store(tmp_path)
+    store.insert(sample_record(rid="req-1", system_prompt="unique-marker-alpha", messages=[]))
+    store.insert(sample_record(rid="req-2", system_prompt="other text", messages=[]))
+    assert store.search("unique-marker-alpha") == ["req-1"]
+
+
+def test_like_fallback_search(tmp_path):
+    store = make_store(tmp_path, use_fts=False)
+    store.insert(sample_record(rid="req-1", system_prompt="unique-marker-beta", messages=[]))
+    assert store.search("unique-marker-beta") == ["req-1"]
+
+
+def test_clear(tmp_path):
+    store = make_store(tmp_path)
+    store.insert(sample_record())
+    store.clear()
+    assert store.stats()["requests"] == 0
+    assert store.list_sessions() == []
+
+
+def test_list_turns(tmp_path):
+    store = make_store(tmp_path, retention_days=365)
+    base = time.time()
+    store.insert(sample_record(rid="req-1", turn_id="t1", started_at=base))
+    store.insert(sample_record(rid="req-2", turn_id="t1", api_call_count=2,
+                               started_at=base + 1))
+    turns = store.list_turns(SESSION)
+    assert [turn["api_request_id"] for turn in turns] == ["req-1", "req-2"]
+
+
+def test_reader_sees_writer(tmp_path):
+    path = tmp_path / "test.db"
+    writer = Store(db_path=path)
+    reader = Store(db_path=path)
+    writer.insert(sample_record())
+    assert reader.get("req-1") is not None

@@ -1,0 +1,194 @@
+"""Capture tests: fake payloads, fail-open, overflow, usage merge, links, latency."""
+
+import time
+
+from context_monitor.capture import CaptureSink
+from context_monitor.config import DEFAULTS, load_config
+from context_monitor.store import Store
+
+
+def fake_pre_kwargs(rid="req-1", session_id="sess-1", **over):
+    kwargs = {
+        "task_id": "task-1",
+        "turn_id": "turn-1",
+        "api_request_id": rid,
+        "session_id": session_id,
+        "user_message": "hi",
+        "conversation_history": [],
+        "platform": "desktop",
+        "model": "test-model",
+        "provider": "test",
+        "base_url": "",
+        "api_mode": "chat",
+        "api_call_count": 1,
+        "retry_count": 0,
+        "request_messages": [{"role": "user", "content": "hi"}],
+        "system_prompt": "# Project Context\nrules",
+        "message_count": 1,
+        "tool_count": 2,
+        "approx_input_tokens": 50,
+        "request_char_count": 200,
+        "max_tokens": 4096,
+        "started_at": time.time(),
+        "middleware_trace": [],
+        "request": {"method": "POST", "body": {"tools": [
+            {"name": "read_file", "description": "read a file",
+             "parameters": {"type": "object"}},
+        ]}},
+    }
+    kwargs.update(over)
+    return kwargs
+
+
+def make_sink(tmp_path, max_queue=200, **store_kwargs):
+    store = Store(db_path=tmp_path / "cap.db", **store_kwargs)
+    return CaptureSink(store, max_queue=max_queue, redact_enabled=True), store
+
+
+def test_pre_builds_full_record(tmp_path):
+    sink, store = make_sink(tmp_path)
+    sink.on_pre_api_request(**fake_pre_kwargs())
+    sink.flush()
+    record = store.get("req-1")
+    assert record is not None
+    assert record["session_id"] == "sess-1"
+    assert record["turn_id"] == "turn-1"
+    assert record["model"] == "test-model"
+    assert record["tools"][0]["name"] == "read_file"
+    assert record["system_prompt"] == "# Project Context\nrules"
+    assert record["status"] == "pending"
+
+
+def test_sections_computed_at_write_time(tmp_path):
+    sink, store = make_sink(tmp_path)
+    sink.on_pre_api_request(**fake_pre_kwargs(
+        system_prompt="# Project Context\nrules\n# Hermes runtime environment\nfacts"))
+    sink.flush()
+    record = store.get("req-1")
+    labels = [section["label"] for section in record["sections"]]
+    assert labels == ["project context", "runtime environment"]
+
+
+def test_post_merges_usage(tmp_path):
+    sink, store = make_sink(tmp_path)
+    sink.on_pre_api_request(**fake_pre_kwargs())
+    sink.on_post_api_request(api_request_id="req-1", usage={"prompt_tokens": 77},
+                             finish_reason="stop", ended_at=time.time(),
+                             api_duration=1.5)
+    sink.flush()
+    record = store.get("req-1")
+    assert record["status"] == "ok"
+    assert record["usage"]["prompt_tokens"] == 77
+    assert record["finish_reason"] == "stop"
+
+
+def test_error_marks_record(tmp_path):
+    sink, store = make_sink(tmp_path)
+    sink.on_pre_api_request(**fake_pre_kwargs())
+    sink.on_api_request_error(
+        api_request_id="req-1", status_code=429, retry_count=1, retryable=True,
+        reason="rate_limit", error={"type": "RateLimitError", "message": "slow down"},
+        ended_at=time.time(), api_duration=0.2)
+    sink.flush()
+    record = store.get("req-1")
+    assert record["status"] == "error"
+    assert record["error"]["status_code"] == 429
+    assert record["error"]["type"] == "RateLimitError"
+
+
+def test_callbacks_fail_open(tmp_path):
+    sink, store = make_sink(tmp_path)
+
+    class PoisonStore:
+        def insert(self, record):
+            raise RuntimeError("db on fire")
+
+        def update(self, rid, **fields):
+            raise RuntimeError("db on fire")
+
+    sink._store = PoisonStore()
+    sink.on_pre_api_request(**fake_pre_kwargs())
+    sink.on_post_api_request(api_request_id="req-1", usage={})
+    sink.on_api_request_error(api_request_id="req-1", error={})
+    sink.flush()  # worker-side failures are caught and logged, never raised
+
+
+def test_queue_overflow_drops_oldest(tmp_path):
+    sink, store = make_sink(tmp_path, max_queue=3)
+    # Worker not started: items accumulate, overflow drops the oldest.
+    for i in range(5):
+        sink.on_pre_api_request(**fake_pre_kwargs(rid="req-%d" % i))
+    assert sink._queue.qsize() <= 3
+    assert sink.dropped >= 1
+    ids = []
+    while not sink._queue.empty():
+        ids.append(sink._queue.get_nowait()[1]["api_request_id"])
+    assert "req-0" not in ids
+    assert "req-4" in ids
+
+
+def test_aux_record_carries_aux_task(tmp_path):
+    sink, store = make_sink(tmp_path)
+    sink.on_pre_auxiliary_call(**fake_pre_kwargs(rid="aux-1", aux_task="plugin_fork"))
+    sink.flush()
+    record = store.get("aux-1")
+    assert record["aux_task"] == "plugin_fork"
+
+
+def test_subagent_links_attach_to_child_records(tmp_path):
+    sink, store = make_sink(tmp_path)
+    sink.on_subagent_start(parent_session_id="parent-1", parent_turn_id="turn-9",
+                           child_session_id="child-1", child_subagent_id="sub-1",
+                           child_role="leaf")
+    sink.on_pre_api_request(**fake_pre_kwargs(rid="req-c", session_id="child-1"))
+    sink.flush()
+    record = store.get("req-c")
+    assert record["parent_session_id"] == "parent-1"
+    assert record["child_subagent_id"] == "sub-1"
+    assert record["child_role"] == "leaf"
+
+
+def test_redaction_runs_before_write(tmp_path):
+    sink, store = make_sink(tmp_path)
+    key = "sk-" + "abcdEF1234ghiJKL56abcd"
+    sink.on_pre_api_request(**fake_pre_kwargs(
+        system_prompt="key " + key + " here",
+        request_messages=[{"role": "user",
+                           "content": "token Bearer abcdefghijklmnopqrstuvwx"}]))
+    sink.flush()
+    record = store.get("req-1")
+    assert key not in record["system_prompt"]
+    assert "[redacted:openai_key]" in record["system_prompt"]
+    assert "abcdefghijklmnopqrstuvwx" not in record["messages"][0]["content"]
+
+
+def test_config_defaults_and_overrides():
+    assert load_config(None) == DEFAULTS
+
+    class FakeCtx:
+        def get_config(self, key, default=None):
+            return {"retention_requests": 10}.get(key, default)
+
+    config = load_config(FakeCtx())
+    assert config["retention_requests"] == 10
+    assert config["capture_enabled"] is True
+
+    class BrokenCtx:
+        def get_config(self, key, default=None):
+            raise RuntimeError("no config")
+
+    assert load_config(BrokenCtx()) == DEFAULTS
+
+
+def test_agent_thread_latency_under_5ms(tmp_path):
+    sink, store = make_sink(tmp_path, max_queue=10000)
+    kwargs = fake_pre_kwargs()
+    iterations = 200
+    start = time.perf_counter()
+    for i in range(iterations):
+        sink.on_pre_api_request(**dict(kwargs, api_request_id="req-%d" % i))
+    elapsed = time.perf_counter() - start
+    avg_ms = (elapsed / iterations) * 1000
+    assert avg_ms < 5.0, "avg capture cost %.2f ms exceeds 5 ms" % avg_ms
+    print("capture callback avg: %.3f ms over %d iterations" % (avg_ms, iterations))
+    sink.flush()

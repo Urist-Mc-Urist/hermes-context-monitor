@@ -1,0 +1,25 @@
+manifest_version: 2
+api_version: 1
+name: hermes-context-monitor
+version: "0.1.0"
+description: "Desktop context monitor: captures every provider request Hermes sends to the model and shows the exact system prompt, tool schemas, and messages locally. No network calls, no telemetry."
+author: ringo
+license: MIT
+tags: [desktop, observability, context]
+requires_hermes: ">=1.0.0"
+config_schema:
+  capture_enabled: {type: bool, default: true, description: "Register observer hooks and store records"}
+  retention_requests: {type: int, default: 500, description: "Max stored requests"}
+  retention_days: {type: int, default: 7, description: "Max record age in days"}
+  max_request_bytes: {type: int, default: 1048576, description: "Per-request payload cap"}
+  max_total_bytes: {type: int, default: 524288000, description: "Total stored payload bytes cap"}
+  redact_enabled: {type: bool, default: true, description: "Pattern redaction pass over stored content"}
+  refetch_busy_ms: {type: int, default: 5000, description: "Busy poll floor for the desktop page"}
+provides_hooks:
+  - pre_api_request
+  - post_api_request
+  - api_request_error
+  - pre_auxiliary_call
+  - post_auxiliary_call
+  - subagent_start
+  - subagent_stop

@@ -1,0 +1,222 @@
+"""Hook callbacks: build records, enqueue, worker writes to SQLite.
+
+Every callback is def cb(**kwargs) and wrapped in try/except, per the
+fail-open hook contract. The agent thread does one record dict and one
+queue put; the worker thread owns all SQLite writes.
+"""
+
+import logging
+import queue
+import threading
+
+logger = logging.getLogger("hermes.context_monitor")
+
+IDENTITY_FIELDS = (
+    "session_id", "turn_id", "task_id", "api_request_id",
+    "platform", "model", "provider", "base_url", "api_mode",
+)
+
+COUNT_FIELDS = (
+    "api_call_count", "retry_count", "message_count", "tool_count",
+    "approx_input_tokens", "request_char_count", "max_tokens",
+)
+
+
+class CaptureSink:
+    """Bounded queue between the agent-thread callbacks and the store."""
+
+    def __init__(self, store, *, max_queue=200, redact_enabled=True):
+        self._store = store
+        self._queue = queue.Queue(maxsize=max_queue)
+        self._redact_enabled = bool(redact_enabled)
+        self._stop = threading.Event()
+        self._worker = None
+        self._drop_logged = False
+        self.dropped = 0
+        self._links = {}  # child_session_id -> parent/link fields
+
+    # -- lifecycle ---------------------------------------------------------
+
+    def start(self):
+        if self._worker is not None:
+            return
+        self._worker = threading.Thread(target=self._run, daemon=True,
+                                        name="ctxmon-writer")
+        self._worker.start()
+
+    def shutdown(self, timeout=2.0):
+        self._stop.set()
+        if self._worker is not None:
+            self._worker.join(timeout=timeout)
+        self.flush()
+
+    def flush(self):
+        """Drain pending items synchronously. Used by tests and shutdown."""
+        while True:
+            try:
+                item = self._queue.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                self._process(item)
+            except Exception:
+                logger.warning("context monitor: item dropped", exc_info=True)
+
+    # -- callbacks ---------------------------------------------------------
+
+    def on_pre_api_request(self, **kwargs):
+        self._capture(kwargs, aux_task=None)
+
+    def on_post_api_request(self, **kwargs):
+        try:
+            rid = kwargs.get("api_request_id") or ""
+            if not rid:
+                return
+            self._put(("update", rid, {
+                "status": "ok",
+                "usage": kwargs.get("usage"),
+                "finish_reason": kwargs.get("finish_reason"),
+                "ended_at": kwargs.get("ended_at"),
+                "duration_ms": kwargs.get("api_duration"),
+            }))
+        except Exception:
+            logger.debug("context monitor: post_api_request capture failed", exc_info=True)
+
+    def on_api_request_error(self, **kwargs):
+        try:
+            rid = kwargs.get("api_request_id") or ""
+            if not rid:
+                return
+            error = kwargs.get("error") or {}
+            self._put(("update", rid, {
+                "status": "error",
+                "error": {
+                    "type": error.get("type"),
+                    "message": error.get("message"),
+                    "status_code": kwargs.get("status_code"),
+                    "retry_count": kwargs.get("retry_count"),
+                    "retryable": kwargs.get("retryable"),
+                    "reason": kwargs.get("reason"),
+                },
+                "ended_at": kwargs.get("ended_at"),
+                "duration_ms": kwargs.get("api_duration"),
+            }))
+        except Exception:
+            logger.debug("context monitor: api_request_error capture failed", exc_info=True)
+
+    def on_pre_auxiliary_call(self, **kwargs):
+        self._capture(kwargs, aux_task=kwargs.get("aux_task") or "auxiliary")
+
+    def on_post_auxiliary_call(self, **kwargs):
+        self.on_post_api_request(**kwargs)
+
+    def on_subagent_start(self, **kwargs):
+        try:
+            child = kwargs.get("child_session_id")
+            if not child:
+                return
+            self._links[child] = {
+                "parent_session_id": kwargs.get("parent_session_id"),
+                "child_session_id": child,
+                "child_subagent_id": kwargs.get("child_subagent_id"),
+                "child_role": kwargs.get("child_role"),
+            }
+        except Exception:
+            logger.debug("context monitor: subagent_start capture failed", exc_info=True)
+
+    def on_subagent_stop(self, **kwargs):
+        try:
+            child = kwargs.get("child_session_id")
+            if child and child in self._links:
+                self._links[child]["status"] = kwargs.get("child_status")
+        except Exception:
+            logger.debug("context monitor: subagent_stop capture failed", exc_info=True)
+
+    # -- internals ---------------------------------------------------------
+
+    def _capture(self, kwargs, aux_task):
+        """Agent-thread path: build the record dict, enqueue. Nothing else."""
+        try:
+            self._put(("insert", self._build_record(kwargs, aux_task)))
+        except Exception:
+            logger.debug("context monitor: pre-request capture failed", exc_info=True)
+
+    def _build_record(self, kwargs, aux_task):
+        record = {field: kwargs.get(field) for field in IDENTITY_FIELDS}
+        for field in COUNT_FIELDS:
+            record[field] = kwargs.get(field)
+        record["started_at"] = kwargs.get("started_at")
+        record["status"] = "pending"
+        record["aux_task"] = aux_task
+        request = kwargs.get("request")
+        body = request.get("body") if isinstance(request, dict) else None
+        record["system_prompt"] = kwargs.get("system_prompt") or ""
+        record["messages"] = kwargs.get("request_messages") or []
+        record["tools"] = (body or {}).get("tools") or []
+        record["body"] = body
+        links = self._links.get(record.get("session_id"))
+        if links:
+            record.update(links)
+        return record
+
+    def _put(self, item):
+        try:
+            self._queue.put_nowait(item)
+        except queue.Full:
+            try:
+                self._queue.get_nowait()
+                self._log_drop()
+            except queue.Empty:
+                pass
+            try:
+                self._queue.put_nowait(item)
+            except queue.Full:
+                self.dropped += 1
+
+    def _log_drop(self):
+        self.dropped += 1
+        if not self._drop_logged:
+            self._drop_logged = True
+            logger.warning("context monitor: queue overflow, oldest pending record dropped")
+
+    def _process(self, item):
+        kind = item[0]
+        if kind == "insert":
+            record = item[1]
+            if self._redact_enabled:
+                self._redact_record(record)
+            from .sections import classify
+            record["sections"] = classify(record.get("system_prompt") or "")
+            self._store.insert(record)
+        elif kind == "update":
+            self._store.update(item[1], **item[2])
+
+    def _redact_record(self, record):
+        from .redact import redact
+
+        record["system_prompt"] = redact(record.get("system_prompt") or "")[0]
+        messages = []
+        for message in record.get("messages") or []:
+            if isinstance(message, dict) and isinstance(message.get("content"), str):
+                message = dict(message)
+                message["content"] = redact(message["content"])[0]
+            messages.append(message)
+        record["messages"] = messages
+        tools = []
+        for tool in record.get("tools") or []:
+            if isinstance(tool, dict) and isinstance(tool.get("description"), str):
+                tool = dict(tool)
+                tool["description"] = redact(tool["description"])[0]
+            tools.append(tool)
+        record["tools"] = tools
+
+    def _run(self):
+        while not self._stop.is_set():
+            try:
+                item = self._queue.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            try:
+                self._process(item)
+            except Exception:
+                logger.warning("context monitor: record dropped", exc_info=True)
