@@ -3,8 +3,9 @@
 // Runs desktop/plugin.js (copied here by tests/test_desktop_js.py) against
 // stub @hermes/plugin-sdk and react packages in tests/js/node_modules.
 // Checks: registration shape, palette navigation, pure logic, session
-// mapping, title mapping, the inline attempt facts, shallow page renders,
-// the panels, the live strip, status chip, and the socket accelerator.
+// mapping, title mapping, the inline attempt facts, the delta chip and
+// sparkline helpers, shallow page renders, the panels, the summary band,
+// status chip, and the socket accelerator.
 //
 // Usage: node tests/js/run.mjs   (exit 0 and a final "OK <n>" on success)
 
@@ -151,12 +152,13 @@ check('attempt rows carry the facts inline', () => {
     titles: {},
     turns: [
       { api_request_id: 'r1', api_call_count: 1, status: 'ok', started_at: 10.0, model: 'm', tool_count: 3, message_count: 12, duration_ms: 1500, request_char_count: 22300, approx_input_tokens: 5600 },
-      { api_request_id: 'r2', api_call_count: 2, status: 'ok', started_at: 11.0, model: 'm', duration_ms: 800 },
+      { api_request_id: 'r2', api_call_count: 2, status: 'ok', started_at: 11.0, model: 'm', duration_ms: 800, approx_input_tokens: 8000 },
     ],
   });
   const text = JSON.stringify(tree);
   assert(text.indexOf('#2') >= 0, 'call number missing');
-  assert(text.indexOf('sent to the model') >= 0, 'row label missing');
+  assert(text.indexOf('ctxmon-dot-ok') >= 0, 'status dot missing');
+  assert(text.indexOf('+2.4k') >= 0, 'delta chip missing');
   assert(text.indexOf('3 tools') >= 0, 'tool count missing');
   assert(text.indexOf('12 messages') >= 0, 'message count missing');
   assert(text.indexOf('~22.3k chars prompt (~5.6k tok est.)') >= 0, 'prompt size missing');
@@ -165,6 +167,7 @@ check('attempt rows carry the facts inline', () => {
   assert(text.indexOf('2 attempts') >= 0, 'attempt count missing');
   assert(text.indexOf('ctxmon-rowlist') >= 0, 'row list must scroll inside the panel');
   assert(text.indexOf('Requests sent to the model') >= 0, 'panel title missing');
+  assert(text.indexOf('"sent to the model"') < 0, 'row filler must be gone');
 });
 
 check('attempt facts answer what is sent', () => {
@@ -174,13 +177,58 @@ check('attempt facts answer what is sent', () => {
     approx_input_tokens: 4321, model: 'test-model',
   });
   assert.deepStrictEqual(facts, [
-    'sent to the model', '2 tools', '1 message',
+    '2 tools', '1 message',
     '~400 chars prompt (~100 tok est.)', 'host ~4.3k tok', 'test-model',
   ]);
   const singular = t.attemptFacts({ tool_count: 1, message_count: 1 });
   assert(singular.indexOf('1 tool') >= 0, 'singular tool label missing');
   assert(singular.indexOf('1 message') >= 0, 'singular message label missing');
-  assert.deepStrictEqual(t.attemptFacts({}), ['sent to the model']);
+  assert.deepStrictEqual(t.attemptFacts({}), []);
+});
+
+check('delta chip signs and skips nulls', () => {
+  const t = __test;
+  assert.strictEqual(t.deltaLabel(5600, 8000), '+2.4k');
+  assert.strictEqual(t.deltaLabel(8000, 8000), '0');
+  assert.strictEqual(t.deltaLabel(9000, 8000), '-1k');
+  assert.strictEqual(t.deltaLabel(null, 8000), null);
+  assert.strictEqual(t.deltaLabel(5600, null), null);
+  assert.strictEqual(t.deltaLabel('x', 8000), null);
+});
+
+check('sparkline geometry skips null token estimates', () => {
+  const t = __test;
+  assert.strictEqual(t.sparkData([100]), null, 'single point draws nothing');
+  assert.strictEqual(t.sparkData([]), null);
+  assert.strictEqual(t.sparkData([null, null]), null);
+  const data = t.sparkData([1000, null, 3000, 2000]);
+  assert(data, 'two finite points must draw');
+  assert.strictEqual(data.points.split(' ').length, 3, 'null must skip its point');
+});
+
+check('status dots and role chips map the emitted values', () => {
+  const t = __test;
+  assert.strictEqual(t.statusDotClass('ok'), 'ctxmon-dot-ok');
+  assert.strictEqual(t.statusDotClass('error'), 'ctxmon-dot-error');
+  assert.strictEqual(t.statusDotClass('pending'), 'ctxmon-dot-pending');
+  assert.strictEqual(t.statusDotClass('weird'), 'ctxmon-dot-pending');
+  assert.strictEqual(t.roleClass('user'), 'user');
+  assert.strictEqual(t.roleClass('assistant'), 'assistant');
+  assert.strictEqual(t.roleClass('tool'), 'tool');
+  assert.strictEqual(t.roleClass('system'), 'system');
+  assert.strictEqual(t.roleClass('weird'), 'other');
+});
+
+check('tool schema size sorts and feeds the share bar', () => {
+  const t = __test;
+  const big = { name: 'big', description: 'x'.repeat(100) };
+  const small = { name: 'small', description: 'y' };
+  assert(t.toolSizeBytes(big) > t.toolSizeBytes(small), 'size must differ');
+  const rows = t.sortedTools([small, big]);
+  assert.strictEqual(rows[0].tool.name, 'big', 'fattest schema first');
+  assert.strictEqual(t.sharePercent(50, 200), 25);
+  assert.strictEqual(t.sharePercent(1, 1000), 4, 'thin slice stays visible');
+  assert.strictEqual(t.sharePercent(10, 0), 0);
 });
 
 check('tool field extraction, flat and nested', () => {
@@ -301,6 +349,9 @@ check('page renders the single page for the last active session', () => {
   assert(text.indexOf('"CompactionsPanel"') >= 0, 'compactions panel missing');
   assert(text.indexOf('token_threshold') >= 0, 'compaction reason missing');
   assert(text.indexOf('ctxmon-grid') >= 0, 'grid layout missing');
+  assert(text.indexOf('ctxmon-summary') >= 0, 'summary band missing');
+  assert(text.indexOf('ctxmon-icon-btn') >= 0, 'search toggle missing');
+  assert(text.indexOf('Search retained captures') >= 0, 'search toggle label missing');
   assert(text.indexOf('ctxmon-footer') >= 0, 'footer missing');
   assert(text.indexOf('"details"') < 0, 'nested dropdowns must be gone');
   assert(text.indexOf('SegmentedControl') < 0, 'tab control must be gone');
@@ -316,6 +367,11 @@ check('page ships its own theme-aware stylesheet', () => {
   assert(css.indexOf('var(--dt-border)') >= 0, 'theme border missing');
   assert(css.indexOf('var(--chrome-action-hover)') >= 0, 'hover token missing');
   assert(css.indexOf('var(--ui-text-primary)') >= 0, 'theme text missing');
+  assert(css.indexOf(':focus-visible') >= 0, 'focus outline missing');
+  assert(css.indexOf('tabular-nums') >= 0, 'tabular numerals missing');
+  assert(css.indexOf('ctxmon-dot-ok') >= 0, 'status dot token missing');
+  assert(css.indexOf('ctxmon-overlay') >= 0, 'search overlay missing');
+  assert(css.indexOf('var(--ui-green, #1f8a65)') >= 0, 'semantic hex fallback missing');
 });
 
 check('panels render titles and counts, no nested dropdowns', () => {
@@ -328,11 +384,14 @@ check('panels render titles and counts, no nested dropdowns', () => {
   const sections = JSON.stringify(t.SectionsPanel({ detail: detail }));
   assert(sections.indexOf('System prompt sections') >= 0, 'sections title missing');
   assert(sections.indexOf('1 sections') >= 0, 'sections count missing');
+  assert(sections.indexOf('"ShareBar"') >= 0, 'section share bar missing');
   const tools = JSON.stringify(t.ToolsPanel({ detail: detail }));
   assert(tools.indexOf('Tools sent') >= 0, 'tools title missing');
   assert(tools.indexOf('terminal') >= 0, 'tool name missing');
+  assert(tools.indexOf('"ShareBar"') >= 0, 'tool share bar missing');
   const messages = JSON.stringify(t.MessagesPanel({ detail: detail }));
   assert(messages.indexOf('Messages') >= 0, 'messages title missing');
+  assert(messages.indexOf('ctxmon-role-user') >= 0, 'role chip missing');
   const raw = JSON.stringify(t.RawPanel({ detail: detail }));
   assert(raw.indexOf('Raw capture') >= 0, 'raw title missing');
   assert(sections.indexOf('"details"') < 0, 'panels must not be dropdowns');
@@ -353,7 +412,8 @@ check('compactions panel lists events', () => {
   assert(text.indexOf('token_threshold') >= 0, 'reason missing');
   assert(text.indexOf('90k') >= 0, 'before tokens missing');
   assert(text.indexOf('30k') >= 0, 'after tokens missing');
-  assert(text.indexOf('12 msgs removed') >= 0, 'removed count missing');
+  assert(text.indexOf('-60k') >= 0, 'saved chip missing');
+  assert(text.indexOf('12 msgs') >= 0, 'removed count missing');
 });
 
 check('page defaults to the last active session when focus does not match', () => {
@@ -402,19 +462,42 @@ check('page renders notices for a disabled backend', () => {
   assert(text.indexOf('backend unavailable') >= 0, 'backend notice missing');
 });
 
-check('live strip degrades to one caption line', () => {
-  const empty = __test.LiveStrip({ breakdown: undefined, usage: null, sessionLabel: null });
+check('summary band degrades to one caption line', () => {
+  const empty = __test.SummaryBand({ breakdown: undefined, usage: null, turns: [], focusedLabel: null, sessionLabel: null });
   assert(JSON.stringify(empty).indexOf('no live numbers yet') >= 0, 'empty caption missing');
-  const full = __test.LiveStrip({
-    breakdown: { categories: [{ id: 'sys', label: 'System prompt', tokens: 1200 }], context_used: 4000, context_max: 20000, context_percent: 20, model: 'm' },
+});
+
+check('summary band names both sessions and shows KPIs', () => {
+  const full = __test.SummaryBand({
+    breakdown: { context_used: 4000, context_max: 20000, context_percent: 20, model: 'm' },
     usage: null,
-    sessionLabel: 'My conversation',
+    turns: [
+      { approx_input_tokens: 1000 },
+      { approx_input_tokens: 3400 },
+    ],
+    focusedLabel: 'My conversation',
+    sessionLabel: 'Other session',
   });
-  const fullText = JSON.stringify(full);
-  assert(fullText.indexOf('Live context') >= 0, 'strip title missing');
-  assert(fullText.indexOf('focused: My conversation') >= 0, 'session reference missing');
-  assert(fullText.indexOf('4k') >= 0, 'used tokens missing');
-  assert(fullText.indexOf('categories') < 0, 'categories dropdown must be gone');
+  const text = JSON.stringify(full);
+  assert(text.indexOf('focused') >= 0, 'focused cluster label missing');
+  assert(text.indexOf('My conversation') >= 0, 'focused session name missing');
+  assert(text.indexOf('Other session') >= 0, 'displayed session name missing');
+  assert(text.indexOf('20%') >= 0, 'context percent missing');
+  assert(text.indexOf('4k / 20k') >= 0, 'window missing');
+  assert(text.indexOf('"2"') >= 0, 'attempts count missing');
+  assert(text.indexOf('polyline') >= 0, 'sparkline missing');
+  assert(text.indexOf('growth') >= 0, 'sparkline label missing');
+  assert(text.indexOf('categories') < 0, 'categories dropdown must be gone');
+  // One attempt or all-null estimates draw no line.
+  const single = __test.SummaryBand({
+    breakdown: { context_used: 4000, context_max: 20000, context_percent: 20, model: 'm' },
+    usage: null,
+    turns: [{ approx_input_tokens: 1000 }],
+    focusedLabel: null,
+    sessionLabel: null,
+  });
+  assert(JSON.stringify(single).indexOf('polyline') < 0, 'single attempt must not draw a line');
+  assert(JSON.stringify(single).indexOf('single attempt or no token estimates') >= 0, 'sparkline fallback missing');
 });
 
 // -- status chip ---------------------------------------------------------------

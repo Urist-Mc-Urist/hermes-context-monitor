@@ -1,14 +1,16 @@
 """Dashboard backend tests: stub FastAPI, direct handler calls, fake websockets.
 
-The hermes environments on this machine carry a broken fastapi import, so
-these tests exercise plugin_api.py through its own soft-import stubs. The
-real host mounts the same router with the real FastAPI stack.
+The tests force the soft-import stub path by blocking the fastapi import.
+The handler defaults are fastapi sentinels, and a direct handler call needs
+the stub's plain values. A host with fastapi mounts the real router; the
+stub keeps these direct calls deterministic on any interpreter.
 """
 
 import asyncio
 import importlib.util
 import sys
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -21,10 +23,22 @@ SESSION = "20261209_120000_aaaa"
 
 
 def load_api():
-    spec = importlib.util.spec_from_file_location("ctxmon_plugin_api", API_PATH)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["ctxmon_plugin_api"] = module
-    spec.loader.exec_module(module)
+    # An attribute-less fastapi module makes the soft import raise ImportError,
+    # so the module takes its stub path on interpreters that carry fastapi.
+    saved = sys.modules.get("fastapi")
+    sys.modules["fastapi"] = types.ModuleType("fastapi")
+    try:
+        spec = importlib.util.spec_from_file_location("ctxmon_plugin_api", API_PATH)
+        if spec is None or spec.loader is None:
+            raise ImportError("cannot load " + str(API_PATH))
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["ctxmon_plugin_api"] = module
+        spec.loader.exec_module(module)
+    finally:
+        if saved is None:
+            sys.modules.pop("fastapi", None)
+        else:
+            sys.modules["fastapi"] = saved
     return module
 
 

@@ -1,0 +1,272 @@
+# UI spec
+
+Spec for the Context Monitor desktop page: layout, components, visual system,
+interaction, states. Capture and backend design stay in docs/DESIGN.md.
+Wave 12 implements this spec. Direction changes land as dated deltas in
+docs/DESIGN.md.
+
+## Current state audit
+
+Numbers come from tests/js/snapshot.mjs, rendered in headless Chrome at
+1600x950, dark theme, 12 attempts, 7 sections, 8 tools, 12 messages, measured
+2026-12-11.
+
+| Id | Finding | Measured |
+|---|---|---|
+| C1 | Facts render in one muted color. Status carries no color | 12 of 12 rows gray status text |
+| C2 | Every row repeats the filler "sent to the model" | 12 repeats, about 15% of row width |
+| C3 | No magnitude encoding: no bars, no trend line | 0 bars, 0 sparklines on the page |
+| C4 | The grid gives the least-read surface the widest cell | raw 949x227, messages 470x284 |
+| C5 | The search strip stays expanded and unused | 39px of the 950px viewport |
+| C6 | The live strip headline matches its labels in size | 0.8125rem KPI vs 0.6875rem label |
+| C7 | The compaction reason truncates at panel width | "token..." at a 470px panel |
+| C8 | Keyboard focus has no visible style | no focus rule in PLUGIN_CSS |
+| C9 | Selection reuses the hover background token | same token in both states |
+| C10 | Digits are not tabular, columns of numbers ragged | no font-variant-numeric rule |
+| C11 | Attempt rows wrap to two ragged lines | 10 of 12 rows at 52px |
+
+The capture writes three statuses only: pending, ok, error
+(context_monitor/capture.py:167,77,93). The approx_input_tokens field is a
+hook passthrough and can be null (capture.py:164-165).
+
+## Principles
+
+1. Density with hierarchy. Every number stays visible, ranked by size and weight.
+2. Color carries state only: health, role, selection, destructive intent.
+   Color decorates nothing.
+3. Bars and trends encode magnitude. Prose describes the rest.
+4. Above 1100px the page never scrolls. Panels scroll inside their bounds.
+5. Theme variables style chrome. Semantic colors carry hex fallbacks.
+
+## Layout
+
+Zones top to bottom. The page column fills the viewport.
+
+| Zone | Height | Content |
+|---|---|---|
+| header | auto | icon, title, session select, follow link, search toggle |
+| summary | auto | live context KPIs and the growth sparkline |
+| grid | 1fr | attempts column plus five detail panels |
+| footer | auto | store stats, clear action |
+| search overlay | absolute | opens over the grid, no layout row |
+
+The header stays left packed. The right edge stays clear because the window
+controls sit there (docs/DESIGN.md wave 8 delta).
+
+Grid areas above 1100px:
+
+```text
+"attempts sections tools"
+"attempts messages messages"
+"attempts compactions raw"
+columns: minmax(300px, 1.05fr) minmax(0, 1fr) minmax(0, 1fr)
+rows: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.62fr)
+```
+
+At 1100px and below the grid stacks in one column, the page scrolls, and
+panels cap at 320px. The summary band wraps its KPI groups.
+
+## Components
+
+### Header
+
+Icon, title, session select, and the follow link stay from wave 11. The search
+toggle joins the left packed group, so the right edge stays clear. The toggle
+carries an aria-label and title.
+
+### Summary band
+
+One card, one row, gap 24px. KPI groups, each a micro label over a value:
+
+| Group | Value | Source | Session it tracks |
+|---|---|---|---|
+| context | 22% | usagePercent(usage) or breakdown.context_percent | focused |
+| window | 45k / 200k tok | context_used / context_max | focused |
+| model | qwen4-35b-a3b | breakdown.model or usage.model | focused |
+| attempts | 12 | turns.length | displayed |
+| growth | sparkline | approx_input_tokens per attempt, oldest to newest | displayed |
+
+The focused groups carry the micro label "focused". The displayed groups carry
+the session title or last id segment. This names the two sessions the band can
+describe at once.
+
+The sparkline is an SVG polyline, viewBox 0 0 100 30, preserveAspectRatio none,
+accent stroke, one dot on the newest point. It carries a text label "growth"
+and the attempt count, so the chart is never the only carrier. A null
+approx_input_tokens skips that attempt's point. The band degrades to one
+caption line until breakdown or usage arrives.
+
+### Attempts panel
+
+Title "Requests sent to the model". Rows are two lines, fixed height, no ragged
+wrap:
+
+| Line | Content |
+|---|---|
+| top | status dot, #call, time, delta chip, status text, duration |
+| sub | tools, messages, prompt chars with token estimate, host estimate, model |
+
+The delta chip is the token change against the previous attempt, compacted,
+with the sign prepended in code because compact() prints unsigned numbers:
++2.4k, -60k. The first attempt and any null token skip the chip. The filler
+"sent to the model" is deleted. Status dots: ok green, error red, pending
+amber. The selected row gets a 2px accent left border plus the hover fill.
+Rows keep the wave 11 facts inline: a row reads without a click.
+
+### Sections panel
+
+Rows: label, a 64px share bar, chars, token estimate. The bar width is the
+section share of the prompt. Click expands the section text in place, one item
+open, as today.
+
+### Tools panel
+
+Rows: name in mono, share bar, description chars, parameter count. The bar and
+the sort key are the client-computed JSON byte size of the schema, measured
+against the largest tool in the capture. Rows sort descending, so the fattest
+schemas sit first. Click expands the full schema JSON in place.
+
+### Messages panel
+
+Rows: index, role chip, chars, tool-call badge. Role chips tint by role: user
+blue, assistant purple, tool orange, system cyan. The chip text stays the
+primary text token. Click expands content in place.
+
+### Compactions panel
+
+Rows: compact stamp, kind, reason, before and after tokens, saved chip, message
+count. The saved chip is before minus after in green when both numbers exist.
+The reason takes the full width and truncates with an ellipsis.
+
+### Raw capture panel
+
+Unchanged: the full record as formatted JSON, mono, scrolls in the panel.
+
+### Search
+
+A toggle in the header opens an absolute overlay under the header, right
+aligned, 420px wide, results capped at 280px with internal scroll. The overlay
+carries role="dialog" and an aria-label. Focus moves to its input on open and
+returns to the toggle on close. A result click pins its session, selects its
+attempt, and closes the overlay. Escape closes it. The overlay adds no layout
+row, so the grid keeps the space.
+
+### Footer
+
+Store stats on the left. The clear action sits on the right in the red token,
+behind the existing confirm dialog.
+
+## Visual system
+
+Colors, all with hex fallbacks for old hosts:
+
+| Token | Use |
+|---|---|
+| var(--ui-green, #1f8a65) | ok status dot, saved chip |
+| var(--ui-red, #cf2d56) | error status dot, clear action |
+| var(--ui-status-warning, #b45309) | pending status dot |
+| var(--ui-blue, #0053fd) | user role chip tint |
+| var(--ui-purple, #9e94d5) | assistant role chip tint |
+| var(--ui-orange, #db704b) | tool role chip tint |
+| var(--ui-cyan, #4c7f8c) | system role chip tint |
+| var(--ui-accent) | selection border, sparkline, bar fill |
+
+The app defines every semantic token with theme-switching values. Example:
+--ui-green is #1f8a65 in light and #55a583 in dark
+(hermes-agent apps/desktop/src).
+
+Contrast, WCAG ratio against the card background, measured 2026-12-11:
+
+| Pair | Light | Dark | Target |
+|---|---|---|---|
+| status dot green | 4.3 | 5.56 | 3:1 |
+| status dot red | 5.04 | 4.91 | 3:1 |
+| status dot warning | 5.02 | 9.86 | 3:1 |
+| clear action text red | 5.04 | 4.91 | 4.5:1 |
+| chip text on 14% tint | 15.05 | 9.95 | 4.5:1 |
+
+Type scale:
+
+| Step | Size | Use |
+|---|---|---|
+| KPI | 1.375rem, 650 | summary values |
+| title | 0.8125rem, 600 | panel and page titles |
+| body | 0.75rem | rows, controls |
+| micro | 0.625rem, uppercase, 0.06em tracking | KPI and column labels |
+
+Numbers use font-variant-numeric: tabular-nums. Ids, times, and JSON use the
+mono stack ui-monospace, SFMono-Regular, Menlo, monospace.
+
+Grid gap 8px. Panel head padding 6px 10px. Row padding 4px 8px.
+Summary padding 10px 14px. Bar fill is the accent at 0.35 opacity.
+
+Hover keeps --chrome-action-hover. Selection adds the accent border.
+:focus-visible draws a 2px accent outline on every interactive element.
+
+## Interaction
+
+Row click selects the attempt, as today. Panel rows expand in place, one item
+per panel, remounted per attempt. The search overlay closes on result pick or
+Escape. The select pins the session, the follow link releases the pin. No
+other gesture changes state.
+
+## States and degradation
+
+The ladder in docs/DESIGN.md holds. Additions:
+
+| State | Band shows | Grid shows |
+|---|---|---|
+| no breakdown, no usage | one caption line | as today |
+| session with no attempts | attempts KPI 0 | empty caption in attempts |
+| capture disabled | unchanged notice | grid stays readable |
+| attempt with null token estimate | growth skips the point | row drops the delta chip |
+
+## Accessibility
+
+Every row and control stays a real button or input. The select carries an
+aria-label. The search toggle carries an aria-label and title. The overlay is
+a dialog with focus moved in on open and returned on close. The sparkline is
+aria-hidden next to its text label. Focus order follows visual order.
+
+## Wave 12 verification
+
+Measured in headless Chrome through tests/js/snapshot.mjs on 2026-12-11.
+Each audit row closes against the wave 12 build.
+
+| Row | Closure | Measured |
+|---|---|---|
+| C1 | Status carries color | 11 ok dots green, 1 error dot red |
+| C2 | Filler deleted | 0 repeats |
+| C3 | Magnitude encoded | 15 share bars, 1 sparkline |
+| C4 | Grid favors read surfaces | messages 1026x289, raw 509x179 |
+| C5 | Search costs no layout row | overlay closed by default |
+| C6 | KPI outranks labels | 1.375rem value vs 0.625rem label |
+| C7 | Reason fits its row | label 204px, text 164px |
+| C8 | Focus visible | outline rule in PLUGIN_CSS |
+| C9 | Selection distinct | accent border plus hover fill |
+| C10 | Digits tabular | font-variant-numeric rule |
+| C11 | Rows fixed height | 12 rows at 54px, 0 wrapped |
+
+## Constraints
+
+The syntax floor is ES2019. Optional chaining and nullish coalescing stay out
+of the source. Imports stay on react, react/jsx-runtime, and
+@hermes/plugin-sdk. Styling stays self contained under .ctxmon and reads theme
+variables. The page never scrolls above 1100px. Public SDK surfaces only.
+tests/js/run.mjs assertions update in the same wave as the row changes.
+
+## Non-goals
+
+| Item | Decision |
+|---|---|
+| backend routes | the wave 11 set holds |
+| diff view | removed in wave 10, stays out |
+| tab strip | the wave 8 decision holds |
+| UI settings | memory only |
+| copy button | out of scope |
+
+## Review log
+
+| Round | Date | Lens | Verdict | Outcome |
+|---|---|---|---|---|
+| 1 | 2026-12-11 | adversarial, five lenses | approve-with-fixes | 12 findings, all applied |

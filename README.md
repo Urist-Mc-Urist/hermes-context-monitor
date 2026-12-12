@@ -17,9 +17,11 @@ the marketplace submission steps. The catalog entry lives at
 - Section-level breakdown of the system prompt with token estimates.
 - Tool and message views with sizes and expandable raw content.
 - A single page that fills the viewport on a fixed panel grid. It opens on
-  the last active session, and the page itself never scrolls. Conversation
-  titles label sessions when the host exposes them. Every attempt row
-  carries its facts inline.
+  the last active session, and the page itself never scrolls above 1100px.
+  Conversation titles label sessions when the host exposes them. A summary
+  band carries the live context KPIs and a token growth sparkline. Every
+  attempt row carries its facts inline with a status dot and a token delta.
+  Sections and tools rows carry share bars, and search opens as an overlay.
 - A compactions panel: what was compacted, tokens before and after, and
   messages removed.
 - Live category numbers from the core breakdown RPC, even before the first

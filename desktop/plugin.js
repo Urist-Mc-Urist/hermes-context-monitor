@@ -1,28 +1,27 @@
 /**
- * Context Monitor - desktop UI.
+ * Context Monitor - desktop UI, wave 12.
  *
- * One page that fills the viewport: header, live strip, a grid of panels,
- * search, and a footer. No page scroll: every panel scrolls inside its own
- * bounds. The grid places the attempts panel in the left column and the five
- * detail panels around it, so the panels share the page instead of stacking.
+ * One page that fills the viewport: header, summary band, a grid of panels,
+ * and a footer. The search overlay opens over the grid without a layout row.
+ * No page scroll above 1100px: every panel scrolls inside its own bounds.
+ *
+ * The summary band carries the live context KPIs of the focused session and
+ * the attempts and token growth of the displayed session. Each cluster names
+ * its session. The sparkline plots approx_input_tokens across attempts.
+ *
+ * The attempts panel lists every captured request as two fixed rows: a status
+ * dot, call number, time, delta chip, status, and duration on top; tools,
+ * messages, prompt size, host estimate, and model below. Statuses are the
+ * three the capture writes: pending, ok, error.
+ *
+ * Magnitude reads as bars. Sections and tools rows carry a share bar. Role
+ * chips tint by role. Selection draws an accent border plus the hover fill.
  *
  * Styling is self-contained. The desktop app builds Tailwind at build time
  * from its own sources, so plugin-only utility classes never compile. The
  * page renders its own <style> block (PLUGIN_CSS) with plain CSS scoped
- * under .ctxmon and reads the app's theme variables (--ui-*, --dt-border,
- * --chrome-action-hover), which flip with the app dark mode. The session
- * select mirrors the app theme through color-scheme so its native popup
- * follows dark mode too.
- *
- * The attempts panel lists every captured API request. Each row carries the
- * full answer inline: call number, time, tools, messages, prompt size with a
- * token estimate, the host estimate, the model, the status, and the duration.
- * No click is needed to read a row. Clicking a row selects it and the detail
- * panels show what that request sent. The messages, sections, and tools
- * panels expand a row's content in place, one item open at a time.
- *
- * Session selection uses the conversation title when the host exposes one
- * (host.listPersistedSessions), with the session id as the secondary label.
+ * under .ctxmon and reads the app's theme variables, which flip with dark
+ * mode. Semantic tokens carry hex fallbacks for older hosts.
  *
  * Imports: react/jsx-runtime and @hermes/plugin-sdk only. No JSX syntax:
  * jsx()/jsxs() calls. ES2019 floor (no optional chaining, no nullish
@@ -62,25 +61,39 @@ let CTX = null;
 /**
  * The page's own stylesheet. Scoped under .ctxmon so nothing leaks into the
  * app. Colors read the app's theme variables, which flip with dark mode.
- * Sizes are fixed here because plugin-only Tailwind utilities never compile.
+ * Semantic tokens carry hex fallbacks. Sizes are fixed here because
+ * plugin-only Tailwind utilities never compile.
  */
 const PLUGIN_CSS = `
-.ctxmon { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; padding: 12px 16px; color: var(--ui-text-primary); font-size: 0.8125rem; min-width: 0; }
+.ctxmon { position: relative; height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; padding: 12px 16px; color: var(--ui-text-primary); font-size: 0.8125rem; min-width: 0; font-variant-numeric: tabular-nums; }
 .ctxmon-header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: none; }
-.ctxmon-title { font-size: 0.9375rem; font-weight: 600; letter-spacing: -0.01em; }
+.ctxmon-title { font-size: 0.8125rem; font-weight: 600; letter-spacing: -0.01em; }
 .ctxmon-select { border: 1px solid var(--dt-border); background: var(--ui-bg-card); color: var(--ui-text-primary); border-radius: 6px; padding: 4px 8px; font-size: 0.75rem; max-width: 22rem; color-scheme: light; }
 .ctxmon-select option { background: var(--ui-bg-card); color: var(--ui-text-primary); }
 .dark .ctxmon-select, .dark .ctxmon-input { color-scheme: dark; }
 .ctxmon-link { border: 0; background: none; color: var(--ui-accent); font-size: 0.75rem; cursor: pointer; padding: 0; }
 .ctxmon-link:hover { text-decoration: underline; }
+.ctxmon-link-danger { color: var(--ui-red, #cf2d56); }
 .ctxmon-btn { border: 1px solid var(--dt-border); background: none; color: var(--ui-text-primary); border-radius: 6px; padding: 4px 10px; font-size: 0.75rem; cursor: pointer; }
 .ctxmon-btn:hover { background: var(--chrome-action-hover); }
+.ctxmon-icon-btn { display: inline-flex; align-items: center; border: 1px solid var(--dt-border); background: none; color: var(--ui-text-secondary); border-radius: 6px; padding: 4px 6px; cursor: pointer; }
+.ctxmon-icon-btn:hover { background: var(--chrome-action-hover); }
 .ctxmon-muted { color: var(--ui-text-tertiary); font-size: 0.6875rem; }
+.ctxmon-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .ctxmon-nowrap { white-space: nowrap; flex: none; }
-.ctxmon-live { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; border: 1px solid var(--dt-border); border-radius: 8px; background: var(--ui-bg-card); padding: 6px 10px; }
-.ctxmon-live-strong { font-size: 0.8125rem; font-weight: 600; }
+.ctxmon-spacer { flex: 1; min-width: 0; }
+.ctxmon-summary { flex: none; display: flex; align-items: stretch; gap: 24px; flex-wrap: wrap; border: 1px solid var(--dt-border); border-radius: 8px; background: var(--ui-bg-card); padding: 10px 14px; }
+.ctxmon-cluster { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ctxmon-cluster-label { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.625rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ui-text-tertiary); }
+.ctxmon-cluster-row { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+.ctxmon-kpi { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.ctxmon-kpi-label { font-size: 0.625rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ui-text-tertiary); }
+.ctxmon-kpi-value { font-size: 1.375rem; font-weight: 650; line-height: 1.2; }
+.ctxmon-kpi-sub { font-size: 0.6875rem; color: var(--ui-text-secondary); }
+.ctxmon-spark { flex: 1; min-width: 140px; display: flex; flex-direction: column; gap: 2px; }
+.ctxmon-spark svg { width: 100%; height: 36px; display: block; }
 .ctxmon-note { flex: none; border: 1px solid var(--dt-border); border-radius: 8px; padding: 8px 10px; }
-.ctxmon-grid { flex: 1; min-height: 0; min-width: 0; display: grid; gap: 8px; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.8fr); grid-template-areas: "attempts sections tools" "attempts messages compactions" "attempts raw raw"; }
+.ctxmon-grid { flex: 1; min-height: 0; min-width: 0; display: grid; gap: 8px; grid-template-columns: minmax(300px, 1.05fr) minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.62fr); grid-template-areas: "attempts sections tools" "attempts messages messages" "attempts compactions raw"; }
 .ctxmon-area-attempts { grid-area: attempts; }
 .ctxmon-area-sections { grid-area: sections; }
 .ctxmon-area-tools { grid-area: tools; }
@@ -88,7 +101,7 @@ const PLUGIN_CSS = `
 .ctxmon-area-compactions { grid-area: compactions; }
 .ctxmon-area-raw { grid-area: raw; }
 .ctxmon-panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; border: 1px solid var(--dt-border); border-radius: 8px; background: var(--ui-bg-card); overflow: hidden; }
-.ctxmon-panel-head { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-bottom: 1px solid var(--dt-border); flex: none; }
+.ctxmon-panel-head { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--dt-border); flex: none; }
 .ctxmon-panel-title { font-size: 0.8125rem; font-weight: 600; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ctxmon-panel-meta { font-size: 0.6875rem; color: var(--ui-text-tertiary); flex: none; }
 .ctxmon-panel-body { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 6px; }
@@ -96,25 +109,45 @@ const PLUGIN_CSS = `
 .ctxmon-session-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ctxmon-rowlist { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ctxmon-item { min-width: 0; }
-.ctxmon-row { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 4px 6px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ctxmon-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 0.75rem; text-align: left; cursor: pointer; min-width: 0; }
 .ctxmon-row:hover { background: var(--chrome-action-hover); }
 .ctxmon-row-on { background: var(--chrome-action-hover); }
-.ctxmon-row-static { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 4px 6px; min-width: 0; }
+.ctxmon-row-static { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 8px; min-width: 0; font-size: 0.75rem; }
+.ctxmon-arow { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 5px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 0.75rem; text-align: left; cursor: pointer; min-width: 0; }
+.ctxmon-arow:hover { background: var(--chrome-action-hover); }
+.ctxmon-arow-on { background: var(--chrome-action-hover); box-shadow: inset 2px 0 0 var(--ui-accent); }
+.ctxmon-arow-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ctxmon-arow-sub { display: flex; flex-wrap: wrap; gap: 2px 10px; min-width: 0; padding-left: 15px; color: var(--ui-text-tertiary); font-size: 0.6875rem; }
+.ctxmon-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.ctxmon-dot-ok { background: var(--ui-green, #1f8a65); }
+.ctxmon-dot-error { background: var(--ui-red, #cf2d56); }
+.ctxmon-dot-pending { background: var(--ui-status-warning, #b45309); }
+.ctxmon-delta { flex: none; font-size: 0.6875rem; padding: 0 6px; border-radius: 4px; background: var(--ui-bg-tertiary); color: var(--ui-text-secondary); }
+.ctxmon-saved { color: var(--ui-green, #1f8a65); }
 .ctxmon-num { min-width: 2.25rem; flex: none; color: var(--ui-text-secondary); font-size: 0.75rem; }
-.ctxmon-facts { display: flex; flex-wrap: wrap; gap: 2px 10px; min-width: 0; flex: 1; }
-.ctxmon-item-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ctxmon-pre { white-space: pre-wrap; word-break: break-word; background: var(--ui-bg-tertiary); border-radius: 6px; padding: 8px; font-size: 0.75rem; margin: 2px 0 4px; }
-.ctxmon-search { flex: none; border: 1px solid var(--dt-border); border-radius: 8px; background: var(--ui-bg-card); padding: 6px 8px; display: flex; flex-direction: column; gap: 6px; }
+.ctxmon-time { flex: none; color: var(--ui-text-secondary); font-size: 0.75rem; }
+.ctxmon-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctxmon-bar { width: 64px; height: 4px; border-radius: 2px; background: var(--ui-bg-tertiary); overflow: hidden; flex: none; }
+.ctxmon-bar-fill { display: block; height: 100%; background: var(--ui-accent); opacity: 0.35; }
+.ctxmon-role { flex: none; font-size: 0.6875rem; padding: 1px 6px; border-radius: 4px; color: var(--ui-text-primary); background: var(--ui-bg-tertiary); }
+.ctxmon-role-user { background: var(--ui-bg-tertiary); background: color-mix(in srgb, var(--ui-blue, #0053fd) 14%, transparent); }
+.ctxmon-role-assistant { background: var(--ui-bg-tertiary); background: color-mix(in srgb, var(--ui-purple, #9e94d5) 14%, transparent); }
+.ctxmon-role-tool { background: var(--ui-bg-tertiary); background: color-mix(in srgb, var(--ui-orange, #db704b) 14%, transparent); }
+.ctxmon-role-system { background: var(--ui-bg-tertiary); background: color-mix(in srgb, var(--ui-cyan, #4c7f8c) 14%, transparent); }
+.ctxmon-pre { white-space: pre-wrap; word-break: break-word; background: var(--ui-bg-tertiary); border-radius: 6px; padding: 8px; font-size: 0.75rem; margin: 2px 0 4px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.ctxmon-overlay { position: absolute; top: 44px; right: 16px; width: 420px; max-width: calc(100% - 32px); z-index: 20; display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--dt-border); border-radius: 8px; background: var(--ui-bg-elevated, var(--ui-bg-card)); padding: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25); }
 .ctxmon-search-form { display: flex; align-items: center; gap: 6px; }
 .ctxmon-input { border: 1px solid var(--dt-border); background: var(--ui-bg-card); color: var(--ui-text-primary); border-radius: 6px; padding: 4px 8px; font-size: 0.8125rem; flex: 1; min-width: 0; }
-.ctxmon-results { max-height: 120px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.ctxmon-results { max-height: 280px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
 .ctxmon-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: none; }
 .ctxmon-chip { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; color: var(--ui-text-secondary); font-size: 0.6875rem; padding: 1px 6px; border-radius: 4px; cursor: pointer; }
 .ctxmon-chip:hover { background: var(--chrome-action-hover); }
+.ctxmon button:focus-visible, .ctxmon input:focus-visible, .ctxmon select:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
 @media (max-width: 1100px) {
   .ctxmon { overflow-y: auto; }
   .ctxmon-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: "attempts" "sections" "tools" "messages" "compactions" "raw"; }
-  .ctxmon-grid > .ctxmon-panel { max-height: 320px; }
+  .ctxmon-grid > .ctxmon-panel { height: 320px; }
+  .ctxmon-overlay { position: static; width: auto; max-width: none; box-shadow: none; }
 }
 `;
 
@@ -158,6 +191,20 @@ function fmtTime(epochSeconds) {
   }
 }
 
+/** Compact stamp for the compactions row: day, month, and clock, no year
+ *  and no seconds. Retention is days, so the year never adds information,
+ *  and the row needs the width for the compaction reason. */
+function fmtStamp(epochSeconds) {
+  if (typeof epochSeconds !== "number" || !isFinite(epochSeconds)) return "";
+  try {
+    const d = new Date(epochSeconds * 1000);
+    return d.toLocaleDateString([], { month: "numeric", day: "numeric" }) + " " +
+      d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  } catch (error) {
+    return "";
+  }
+}
+
 function fmtDuration(ms) {
   if (typeof ms !== "number" || !isFinite(ms)) return "";
   if (ms < 1000) return Math.round(ms) + "ms";
@@ -186,9 +233,90 @@ function usagePercent(usage) {
   return null;
 }
 
-/** The facts one attempt row shows inline, so no click is needed. */
+/** The delta chip text. compact() prints unsigned numbers, so the code
+ *  prepends the plus. Null on either side suppresses the chip. */
+function deltaLabel(prev, cur) {
+  if (typeof prev !== "number" || !isFinite(prev)) return null;
+  if (typeof cur !== "number" || !isFinite(cur)) return null;
+  const delta = cur - prev;
+  if (delta > 0) return "+" + compact(delta);
+  return compact(delta);
+}
+
+/** Sparkline geometry for one attempt series. Null when fewer than two
+ *  finite points, so a single attempt or an all-null series draws nothing.
+ *  A null approx_input_tokens skips that attempt's point. */
+function sparkData(values) {
+  const nums = [];
+  for (let i = 0; i < values.length; i++) {
+    const value = values[i];
+    if (typeof value === "number" && isFinite(value)) nums.push(value);
+  }
+  if (nums.length < 2) return null;
+  let min = nums[0];
+  let max = nums[0];
+  for (let i = 1; i < nums.length; i++) {
+    if (nums[i] < min) min = nums[i];
+    if (nums[i] > max) max = nums[i];
+  }
+  const span = max - min || 1;
+  const parts = [];
+  let lastX = 0;
+  let lastY = 0;
+  for (let i = 0; i < nums.length; i++) {
+    const x = (i / (nums.length - 1)) * 100;
+    const y = 27 - ((nums[i] - min) / span) * 24;
+    parts.push(x.toFixed(1) + "," + y.toFixed(1));
+    lastX = x;
+    lastY = y;
+  }
+  return { points: parts.join(" "), cx: lastX.toFixed(1), cy: lastY.toFixed(1) };
+}
+
+/** Status dot class. The capture writes pending, ok, and error only. */
+function statusDotClass(status) {
+  if (status === "ok") return "ctxmon-dot-ok";
+  if (status === "error") return "ctxmon-dot-error";
+  return "ctxmon-dot-pending";
+}
+
+/** Role chip class. Unknown roles keep the neutral tint. */
+function roleClass(role) {
+  if (role === "user" || role === "assistant" || role === "tool" || role === "system") {
+    return role;
+  }
+  return "other";
+}
+
+/** Client-computed schema size. Captured tools carry name, description, and
+ *  parameters only, so size is measured here, not stored. */
+function toolSizeBytes(tool) {
+  try {
+    return JSON.stringify(tool).length;
+  } catch (error) {
+    return 0;
+  }
+}
+
+function sortedTools(tools) {
+  const rows = [];
+  for (let i = 0; i < tools.length; i++) {
+    rows.push({ tool: tools[i], size: toolSizeBytes(tools[i]) });
+  }
+  rows.sort(function (a, b) { return b.size - a.size; });
+  return rows;
+}
+
+/** Share percent for a bar, floored at 4 so a thin slice stays visible. */
+function sharePercent(value, total) {
+  if (!total || total <= 0) return 0;
+  return Math.max(4, Math.round((value / total) * 100));
+}
+
+/** The facts one attempt sub row shows. The panel title names the surface,
+ *  so the rows carry numbers only. */
 function attemptFacts(turn) {
-  const facts = ["sent to the model"];
+  const facts = [];
   if (typeof turn.tool_count === "number") {
     facts.push(turn.tool_count + (turn.tool_count === 1 ? " tool" : " tools"));
   }
@@ -354,8 +482,11 @@ function Notice(props) {
 }
 
 function LinkButton(props) {
+  const className = props.className
+    ? "ctxmon-link " + props.className
+    : "ctxmon-link";
   return _jsx("button", {
-    className: "ctxmon-link",
+    className: className,
     onClick: props.onClick,
     title: props.title || "",
     type: "button",
@@ -379,6 +510,25 @@ function Panel(props) {
   });
 }
 
+/** One KPI: micro label over a value. */
+function Kpi(props) {
+  return _jsxs("div", { className: "ctxmon-kpi", children: [
+    _jsx("span", { className: "ctxmon-kpi-label", children: props.label }),
+    _jsx("span", { className: "ctxmon-kpi-value", children: props.value }),
+    props.sub ? _jsx("span", { className: "ctxmon-kpi-sub", children: props.sub }) : null,
+  ] });
+}
+
+/** One share bar: a track with a fill at the share percent. */
+function ShareBar(props) {
+  return _jsx("span", { className: "ctxmon-bar", children:
+    _jsx("span", {
+      className: "ctxmon-bar-fill",
+      style: { width: props.percent + "%" },
+    }),
+  });
+}
+
 // -- socket accelerator ------------------------------------------------------
 
 /** Push invalidation when the backend reports a new capture. The socket is a
@@ -395,42 +545,79 @@ function useCaptureSocket(queryClient) {
   }, [queryClient]);
 }
 
-// -- live strip --------------------------------------------------------------
+// -- summary band ------------------------------------------------------------
 
-/** One small panel for the focused session's live numbers. The label names
- *  the session by title when the host exposes one. */
-function LiveStrip(props) {
+/** The summary band: live context KPIs of the focused session on the left,
+ *  attempts and token growth of the displayed session on the right. Each
+ *  cluster names its session so the two can never blur into one. */
+function SummaryBand(props) {
   const breakdown = props.breakdown;
   const usage = props.usage;
+  const turns = props.turns || [];
   const pct = usagePercent(usage);
   const shownPct = pct !== null
-    ? Math.round(pct)
-    : (breakdown && typeof breakdown.context_percent === "number" ? Math.round(breakdown.context_percent) : null);
-  if (!breakdown && shownPct === null) {
-    return _jsx("div", {
-      className: "ctxmon-live ctxmon-muted",
-      children: "Live context: the focused session" +
-        (props.sessionLabel ? " " + props.sessionLabel : "") +
-        " has no live numbers yet. Numbers arrive once a turn has run.",
-    });
-  }
+    ? pct
+    : (breakdown && typeof breakdown.context_percent === "number" ? breakdown.context_percent : null);
   const used = breakdown ? breakdown.context_used : (usage && usage.context_used);
   const max = breakdown ? breakdown.context_max : (usage && usage.context_max);
   const model = (breakdown && breakdown.model) || (usage && usage.model) || "-";
-  return _jsx("div", { className: "ctxmon-live", children: [
-    _jsx("span", { className: "ctxmon-live-strong", children: "Live context" }),
-    _jsx("span", { className: "ctxmon-muted", children: props.sessionLabel ? "focused: " + props.sessionLabel : "focused session unknown" }),
-    _jsx("span", { className: "ctxmon-muted", children: shownPct === null ? "-" : shownPct + "%" + (max ? " of " + compact(max) : "") + " window" }),
-    _jsx("span", { className: "ctxmon-muted", children: compact(used || 0) + " tok used" }),
-    _jsx("span", { className: "ctxmon-muted", children: model }),
+  const spark = sparkData(turns.map(function (turn) { return turn.approx_input_tokens; }));
+
+  if (!breakdown && shownPct === null) {
+    return _jsxs("div", { className: "ctxmon-summary ctxmon-muted", children: [
+      "Live context: the focused session" +
+        (props.focusedLabel ? " " + props.focusedLabel : "") +
+        " has no live numbers yet. Numbers arrive once a turn has run.",
+    ] });
+  }
+
+  return _jsxs("div", { className: "ctxmon-summary", children: [
+    _jsxs("div", { className: "ctxmon-cluster", children: [
+      _jsx("span", { className: "ctxmon-cluster-label", children:
+        "focused · " + (props.focusedLabel || "unknown") }),
+      _jsxs("div", { className: "ctxmon-cluster-row", children: [
+        _jsx(Kpi, { label: "context", value: shownPct === null ? "-" : Math.round(shownPct) + "%" }),
+        _jsx(Kpi, { label: "window", value: max ? compact(used || 0) + " / " + compact(max) : "-", sub: "tok" }),
+        _jsx(Kpi, { label: "model", value: model }),
+      ] }),
+    ] }),
+    _jsxs("div", { className: "ctxmon-cluster", children: [
+      _jsx("span", { className: "ctxmon-cluster-label", children:
+        props.sessionLabel || "no session selected" }),
+      _jsxs("div", { className: "ctxmon-cluster-row", children: [
+        _jsx(Kpi, { label: "attempts", value: String(turns.length) }),
+        _jsxs("div", { className: "ctxmon-spark", children: [
+          _jsx("span", { className: "ctxmon-kpi-label", children:
+            spark ? "growth · " + turns.length + " attempts" : "growth" }),
+          spark
+            ? _jsxs("svg", {
+                viewBox: "0 0 100 30",
+                preserveAspectRatio: "none",
+                "aria-hidden": "true",
+                children: [
+                  _jsx("polyline", {
+                    points: spark.points,
+                    fill: "none",
+                    stroke: "var(--ui-accent)",
+                    strokeWidth: 1.5,
+                    vectorEffect: "non-scaling-stroke",
+                  }),
+                  _jsx("circle", { cx: spark.cx, cy: spark.cy, r: 2, fill: "var(--ui-accent)" }),
+                ],
+              })
+            : _jsx("span", { className: "ctxmon-muted", children: "single attempt or no token estimates" }),
+        ] }),
+      ] }),
+    ] }),
   ] });
 }
 
 // -- attempts ----------------------------------------------------------------
 
 /** The attempts panel: every captured API request for the selected session.
- *  Each row carries its facts inline, so reading a row needs no click.
- *  Clicking a row selects it and the detail panels show that request. */
+ *  Each row is two fixed lines: status, call number, time, delta chip,
+ *  status text, duration on top; tools, messages, prompt size, host estimate,
+ *  and model below. Clicking a row selects it for the detail panels. */
 function AttemptsPanel(props) {
   const turns = props.turns || [];
   const session = props.session || {};
@@ -451,23 +638,29 @@ function AttemptsPanel(props) {
         ].join(""),
       }),
       turns.length
-        ? _jsx("div", { className: "ctxmon-rowlist", children: turns.map((turn) => {
+        ? _jsx("div", { className: "ctxmon-rowlist", children: turns.map((turn, index) => {
             const selected = props.selectedId === turn.api_request_id;
+            const delta = index > 0
+              ? deltaLabel(turns[index - 1].approx_input_tokens, turn.approx_input_tokens)
+              : null;
             return _jsxs("button", {
-              className: "ctxmon-row" + (selected ? " ctxmon-row-on" : ""),
+              className: "ctxmon-arow" + (selected ? " ctxmon-arow-on" : ""),
               onClick: () => props.onSelect(turn.api_request_id),
               title: turn.api_request_id,
               type: "button",
               children: [
-                _jsx("span", { className: "ctxmon-num", children: "#" + (turn.api_call_count || 0) }),
-                _jsx("span", { className: "ctxmon-muted ctxmon-nowrap", children: fmtTime(turn.started_at) }),
-                _jsx("span", {
-                  className: "ctxmon-facts",
-                  children: attemptFacts(turn).map((fact) =>
-                    _jsx("span", { className: "ctxmon-muted", children: fact }, fact)),
+                _jsxs("span", { className: "ctxmon-arow-top", children: [
+                  _jsx("span", { className: "ctxmon-dot " + statusDotClass(turn.status), "aria-hidden": "true" }),
+                  _jsx("span", { className: "ctxmon-num ctxmon-mono", children: "#" + (turn.api_call_count || 0) }),
+                  _jsx("span", { className: "ctxmon-time ctxmon-mono", children: fmtTime(turn.started_at) }),
+                  delta !== null ? _jsx("span", { className: "ctxmon-delta ctxmon-mono", children: delta }) : null,
+                  _jsx("span", { className: "ctxmon-spacer" }),
+                  turn.status ? _jsx("span", { className: "ctxmon-muted ctxmon-nowrap", children: turn.status }) : null,
+                  _jsx("span", { className: "ctxmon-muted ctxmon-nowrap", children: fmtDuration(turn.duration_ms) }),
+                ] }),
+                _jsx("span", { className: "ctxmon-arow-sub", children: attemptFacts(turn).map((fact) =>
+                  _jsx("span", { children: fact }, fact)),
                 }),
-                turn.status ? _jsx("span", { className: "ctxmon-muted ctxmon-nowrap", children: turn.status }) : null,
-                _jsx("span", { className: "ctxmon-muted ctxmon-nowrap", children: fmtDuration(turn.duration_ms) }),
               ],
             }, turn.api_request_id);
           }) })
@@ -522,9 +715,9 @@ function sectionKey(section) {
   return (section.label || "") + ":" + (section.start || 0);
 }
 
-/** System prompt sections. Clicking a row expands the section text in place,
- *  one item open at a time. The page remounts the panel per attempt, so the
- *  open item never survives a switch to another request. */
+/** System prompt sections. Each row carries a share bar of the prompt.
+ *  Clicking a row expands the section text in place, one item open at a
+ *  time. The page remounts the panel per attempt. */
 function SectionsPanel(props) {
   const sections = (props.detail && props.detail.sections) || [];
   const [openKey, setOpenKey] = useState(null);
@@ -550,7 +743,8 @@ function SectionsPanel(props) {
               onClick: () => setOpenKey(open ? null : key),
               type: "button",
               children: [
-                _jsx("span", { className: "ctxmon-item-label", children: section.label }),
+                _jsx("span", { className: "ctxmon-label", children: section.label }),
+                _jsx(ShareBar, { percent: sharePercent(chars, totalChars) }),
                 _jsx("span", { className: "ctxmon-muted", children: compact(chars) + " chars" }),
                 _jsx("span", { className: "ctxmon-muted", children: "~" + compact(estTokens(chars)) + " tok" }),
               ],
@@ -562,17 +756,21 @@ function SectionsPanel(props) {
   });
 }
 
-/** Tool schemas sent. Clicking a row expands the full schema in place. */
+/** Tool schemas sent. Rows sort by client-computed schema size descending.
+ *  Clicking a row expands the full schema in place. */
 function ToolsPanel(props) {
   const tools = (props.detail && props.detail.tools) || [];
   const [openKey, setOpenKey] = useState(null);
+  const rows = sortedTools(tools);
+  const maxSize = rows.length ? rows[0].size : 0;
   return _jsx(Panel, {
     className: "ctxmon-area-tools",
     icon: "wrench",
     title: "Tools sent",
     trailing: tools.length ? String(tools.length) : "none",
-    children: tools.length
-      ? _jsx("div", { className: "ctxmon-rowlist", children: tools.map((tool) => {
+    children: rows.length
+      ? _jsx("div", { className: "ctxmon-rowlist", children: rows.map((row) => {
+          const tool = row.tool;
           const parameters = toolParameters(tool);
           const propertyCount = parameters && parameters.properties ? Object.keys(parameters.properties).length : 0;
           const key = toolName(tool) || "(unnamed)";
@@ -583,7 +781,8 @@ function ToolsPanel(props) {
               onClick: () => setOpenKey(open ? null : key),
               type: "button",
               children: [
-                _jsx("span", { className: "ctxmon-item-label", children: key }),
+                _jsx("span", { className: "ctxmon-label ctxmon-mono", children: key }),
+                _jsx(ShareBar, { percent: sharePercent(row.size, maxSize) }),
                 _jsx("span", { className: "ctxmon-muted", children: compact(toolDescription(tool).length) + " chars" }),
                 _jsx("span", { className: "ctxmon-muted", children: propertyCount + " params" }),
               ],
@@ -595,10 +794,8 @@ function ToolsPanel(props) {
   });
 }
 
-/** Messages in the request. Clicking a row expands the message content in
- *  place as a dropdown, one item open at a time. The expansion lives inside
- *  the row's own wrapper, so a refetch cannot close it and clicking another
- *  element cannot make it vanish. */
+/** Messages in the request. Each row carries a role chip tinted by role.
+ *  Clicking a row expands the message content in place. */
 function MessagesPanel(props) {
   const messages = (props.detail && props.detail.messages) || [];
   const [openKey, setOpenKey] = useState(null);
@@ -618,8 +815,10 @@ function MessagesPanel(props) {
               onClick: () => setOpenKey(open ? null : key),
               type: "button",
               children: [
-                _jsx("span", { className: "ctxmon-num", children: "#" + index }),
-                _jsx("span", { className: "ctxmon-item-label", children: (message && message.role) || "?" }),
+                _jsx("span", { className: "ctxmon-num ctxmon-mono", children: "#" + index }),
+                _jsx("span", { className: "ctxmon-role ctxmon-role-" + roleClass(message && message.role),
+                  children: (message && message.role) || "?" }),
+                _jsx("span", { className: "ctxmon-spacer" }),
                 toolCalls ? _jsx("span", { className: "ctxmon-muted", children: toolCalls + " tool calls" }) : null,
                 _jsx("span", { className: "ctxmon-muted", children: compact(messageChars(message)) + " chars" }),
               ],
@@ -632,7 +831,7 @@ function MessagesPanel(props) {
 }
 
 /** Compaction events for the selected session. Each row names what was
- *  compacted and what was lost: tokens before and after, messages removed.
+ *  compacted and what was saved: tokens before and after, messages removed.
  *  The source is the host's post_compaction hook. The hook captures a
  *  compaction only while the plugin is loaded, so older events are not
  *  recoverable. */
@@ -648,20 +847,24 @@ function CompactionsPanel(props) {
       ? _jsx("div", { className: "ctxmon-rowlist", children: rows.map((row) => _jsxs("div", {
           className: "ctxmon-row-static",
           children: [
-            _jsx("span", { className: "ctxmon-muted ctxmon-nowrap", children: fmtAt(row.at) }),
+            _jsx("span", { className: "ctxmon-muted ctxmon-nowrap ctxmon-mono", children: fmtStamp(row.at) }),
             _jsx("span", {
-              className: "ctxmon-item-label",
+              className: "ctxmon-label",
               children: (row.kind || "compaction") + (row.reason ? " · " + row.reason : ""),
             }),
             _jsx("span", {
-              className: "ctxmon-muted",
+              className: "ctxmon-muted ctxmon-nowrap",
               children: typeof row.before_tokens === "number"
                 ? compact(row.before_tokens) + " → " +
                   (typeof row.after_tokens === "number" ? compact(row.after_tokens) : "?") + " tok"
                 : "tokens unknown",
             }),
+            typeof row.before_tokens === "number" && typeof row.after_tokens === "number"
+              ? _jsx("span", { className: "ctxmon-delta ctxmon-saved ctxmon-mono",
+                  children: compact(row.after_tokens - row.before_tokens) })
+              : null,
             typeof row.messages_removed === "number"
-              ? _jsx("span", { className: "ctxmon-muted", children: row.messages_removed + " msgs removed" })
+              ? _jsx("span", { className: "ctxmon-muted ctxmon-nowrap", children: row.messages_removed + " msgs" })
               : null,
           ],
         }, row.id)) })
@@ -685,11 +888,13 @@ function RawPanel(props) {
   });
 }
 
-/** Full-text search across retained captures. Results select a session and
- *  attempt on the page. */
+/** Full-text search overlay. The page opens it from the header toggle. It
+ *  carries dialog semantics, moves focus in on open, and closes on result
+ *  pick or Escape. */
 function SearchPanel(props) {
   const [query, setQuery] = useState("");
   const [submitted, setSubmitted] = useState("");
+  const inputRef = useRef(null);
   const searchQ = useQuery({
     queryKey: [...PREFIX, "search", submitted],
     queryFn: () => apiSearch(submitted, 50),
@@ -698,43 +903,58 @@ function SearchPanel(props) {
     retry: 1,
     refetchOnWindowFocus: false,
   });
-  return _jsxs("div", { className: "ctxmon-search", children: [
-    _jsxs("form", {
-      className: "ctxmon-search-form",
-      onSubmit: (event) => {
-        event.preventDefault();
-        setSubmitted(query.trim());
-      },
-      children: [
-        _jsx(Codicon, { name: "search" }),
-        _jsx("input", {
-          className: "ctxmon-input",
-          onChange: (event) => setQuery(event.target.value),
-          placeholder: "Search retained captures",
-          type: "text",
-          value: query,
-        }),
-        _jsx("button", { className: "ctxmon-btn", type: "submit", children: "Search" }),
-      ],
-    }),
-    searchQ.data
-      ? _jsx("div", { className: "ctxmon-results", children: searchQ.data.results.map((result) => _jsxs("button", {
-          className: "ctxmon-row",
-          onClick: () => props.onSelect(result),
-          type: "button",
-          children: [
-            _jsx("span", { className: "ctxmon-item-label", children: titleFor(props.titles, result.session_id) || result.session_id }),
-            _jsx("span", { className: "ctxmon-muted", children: [result.model || "-", result.status || ""].join(" / ") }),
-            _jsx("span", { className: "ctxmon-muted", children: compact(result.message_count) + " msg, " + compact(result.tool_count) + " tools" }),
-            _jsx("span", { className: "ctxmon-muted ctxmon-nowrap", children: fmtAt(result.started_at) }),
-          ],
-        }, result.api_request_id)) })
-      : null,
-    searchQ.error ? _jsx("div", { className: "ctxmon-muted", children: "Search failed: " + errorMessage(searchQ.error) }) : null,
-    submitted && searchQ.data && searchQ.data.count === 0
-      ? _jsx("div", { className: "ctxmon-muted", children: "No captures match this query within retention." })
-      : null,
-  ] });
+  useEffect(() => {
+    if (props.open && inputRef.current && typeof inputRef.current.focus === "function") {
+      inputRef.current.focus();
+    }
+  }, [props.open]);
+  if (!props.open) return null;
+  return _jsxs("div", {
+    className: "ctxmon-overlay",
+    role: "dialog",
+    "aria-label": "Search retained captures",
+    onKeyDown: (event) => {
+      if (event.key === "Escape") props.onClose();
+    },
+    children: [
+      _jsxs("form", {
+        className: "ctxmon-search-form",
+        onSubmit: (event) => {
+          event.preventDefault();
+          setSubmitted(query.trim());
+        },
+        children: [
+          _jsx(Codicon, { name: "search" }),
+          _jsx("input", {
+            ref: inputRef,
+            className: "ctxmon-input",
+            onChange: (event) => setQuery(event.target.value),
+            placeholder: "Search retained captures",
+            type: "text",
+            value: query,
+          }),
+          _jsx("button", { className: "ctxmon-btn", type: "submit", children: "Search" }),
+        ],
+      }),
+      searchQ.data
+        ? _jsx("div", { className: "ctxmon-results", children: searchQ.data.results.map((result) => _jsxs("button", {
+            className: "ctxmon-row",
+            onClick: () => props.onSelect(result),
+            type: "button",
+            children: [
+              _jsx("span", { className: "ctxmon-label", children: titleFor(props.titles, result.session_id) || result.session_id }),
+              _jsx("span", { className: "ctxmon-muted", children: [result.model || "-", result.status || ""].join(" / ") }),
+              _jsx("span", { className: "ctxmon-muted", children: compact(result.message_count) + " msg, " + compact(result.tool_count) + " tools" }),
+              _jsx("span", { className: "ctxmon-muted ctxmon-nowrap", children: fmtAt(result.started_at) }),
+            ],
+          }, result.api_request_id)) })
+        : null,
+      searchQ.error ? _jsx("div", { className: "ctxmon-muted", children: "Search failed: " + errorMessage(searchQ.error) }) : null,
+      submitted && searchQ.data && searchQ.data.count === 0
+        ? _jsx("div", { className: "ctxmon-muted", children: "No captures match this query within retention." })
+        : null,
+    ],
+  });
 }
 
 // -- page --------------------------------------------------------------------
@@ -748,6 +968,9 @@ function ContextMonitorPage() {
   const profile = useValue(host.state.focusedSessionProfile) || useValue(host.state.profile) || "";
   const [selectedRid, setSelectedRid] = useState(null);
   const [pinnedSid, setPinnedSid] = useState(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const toggleRef = useRef(null);
+  const prevOpenRef = useRef(false);
   const lastSessionRef = useRef(null);
   useCaptureSocket(queryClient);
 
@@ -791,6 +1014,7 @@ function ContextMonitorPage() {
   const children = childMap(sessionsQ.data);
   const focusedSession = resolveSession(sessionsQ.data, runtimeId, storedId);
   const focusedLabel = sessionLabel(titles, [runtimeId, storedId, focusedSession && focusedSession.session_id]);
+  const displayedLabel = sessionLabel(titles, [sessionId]);
 
   const turnsQ = useQuery({
     queryKey: [...PREFIX, "turns", sessionId],
@@ -808,6 +1032,14 @@ function ContextMonitorPage() {
       setSelectedRid(null);
     }
   }, [sessionId]);
+
+  useEffect(() => {
+    if (prevOpenRef.current && !searchOpen && toggleRef.current &&
+        typeof toggleRef.current.focus === "function") {
+      toggleRef.current.focus();
+    }
+    prevOpenRef.current = searchOpen;
+  }, [searchOpen]);
 
   const turns = (turnsQ.data && turnsQ.data.turns) || [];
   // The newest attempt is the default selection. An explicit pick wins while
@@ -848,6 +1080,7 @@ function ContextMonitorPage() {
     sessions.length
       ? _jsx("select", {
           className: "ctxmon-select",
+          "aria-label": "Session",
           onChange: (event) => setPinnedSid(event.target.value),
           value: sessionId || "",
           children: sessions.map((entry) => _jsx("option", {
@@ -859,6 +1092,16 @@ function ContextMonitorPage() {
     pinnedSid
       ? _jsx(LinkButton, { onClick: () => setPinnedSid(null), title: "Stop pinning and follow the last active session", children: "Follow last active" })
       : null,
+    _jsxs("button", {
+      ref: toggleRef,
+      className: "ctxmon-icon-btn",
+      onClick: () => setSearchOpen(true),
+      title: "Search retained captures",
+      "aria-label": "Search retained captures",
+      "aria-expanded": searchOpen,
+      type: "button",
+      children: [_jsx(Codicon, { name: "search" })],
+    }),
   ] });
 
   const notices = [];
@@ -915,16 +1158,25 @@ function ContextMonitorPage() {
   return _jsxs("div", { className: "ctxmon", children: [
     _jsx("style", { children: PLUGIN_CSS }),
     header,
-    _jsx(LiveStrip, { breakdown: breakdownQ.data, sessionLabel: focusedLabel, usage: usage }),
-    notices,
-    middle,
     _jsx(SearchPanel, {
+      open: searchOpen,
+      onClose: () => setSearchOpen(false),
       onSelect: (result) => {
         setPinnedSid(result.session_id);
         setSelectedRid(result.api_request_id);
+        setSearchOpen(false);
       },
       titles: titles,
     }),
+    _jsx(SummaryBand, {
+      breakdown: breakdownQ.data,
+      focusedLabel: focusedLabel,
+      sessionLabel: displayedLabel,
+      turns: turns,
+      usage: usage,
+    }),
+    notices,
+    middle,
     _jsxs("div", { className: "ctxmon-footer", children: [
       _jsx("span", {
         className: "ctxmon-muted",
@@ -934,6 +1186,7 @@ function ContextMonitorPage() {
       }),
       health && health.store && health.store.requests > 0
         ? _jsx(LinkButton, {
+            className: "ctxmon-link-danger",
             onClick: () => {
               if (window.confirm("Wipe all captured context data?")) {
                 void apiClear().then(() => queryClient.invalidateQueries({ queryKey: PREFIX }))
@@ -988,35 +1241,48 @@ export default {
 };
 
 // Test surface for the node harness. The host reads `default` only; these
-// exports exist so tests/js/run.mjs can exercise the pure logic and shallow
-// components without a React runtime.
+// exports exist so tests/js/run.mjs and tests/js/snapshot.mjs can exercise
+// the pure logic and shallow components without a React runtime.
 export const __test = {
   AttemptsPanel,
   CompactionsPanel,
   ContextMonitorPage,
-  LiveStrip,
+  Kpi,
+  LinkButton,
   MessagesPanel,
+  Notice,
+  Panel,
   PLUGIN_CSS,
   RawPanel,
   SearchPanel,
   SectionsPanel,
+  ShareBar,
   StatusChip,
+  SummaryBand,
   ToolsPanel,
   attemptFacts,
   childMap,
   compact,
+  deltaLabel,
   estTokens,
   fmtDuration,
+  fmtStamp,
   fmtTime,
   messageChars,
   qs,
   resolveSession,
+  roleClass,
   sessionIdShape,
   sessionLabel,
+  sharePercent,
+  sortedTools,
+  sparkData,
+  statusDotClass,
   titleFor,
   titleMap,
   toolDescription,
   toolName,
   toolParameters,
+  toolSizeBytes,
   usagePercent,
 };

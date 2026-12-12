@@ -10,9 +10,13 @@ default = 900
 # manifest fields, indexes). Raised 6800 -> 7400 on 2026-12-09. Wave 8 UI
 # delta measured 7656, raised 7400 -> 7800. Wave 9 delta measured 7889,
 # raised 7800 -> 8000. Wave 10 delta measured 8286, raised 8000 -> 8400.
-# Wave 11 delta measured 8689, raised 8400 -> 8800.
+# Wave 11 delta measured 8689, raised 8400 -> 8800. Wave 12 delta measured
+# 8951, raised 8800 -> 9000 on 2026-12-11.
 # Budgets are loose by operator directive.
-"docs/DESIGN.md" = 8800
+"docs/DESIGN.md" = 9000
+# UI spec sheet for wave 12, v2 measured 2517 on 2026-12-11. The wave 12
+# verification table measured 2723, raised 2600 -> 2800 in the same commit.
+"docs/UI_SPEC.md" = 2800
 "README.md" = 2000
 "AGENTS.md" = 1200
 "docs/WRITING.md" = 975

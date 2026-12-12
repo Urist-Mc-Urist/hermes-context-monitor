@@ -575,6 +575,21 @@ item is open at a time. The page remounts them per attempt.
 rotated commit moves the transcript. The hook records compactions only while
 the plugin is loaded. Earlier events are not recoverable.
 
+Superseded by the wave 12 delta below: the live strip becomes a summary band,
+and the search strip becomes an overlay.
+
+Delta 2026-12-11, wave 12: the operator granted full redesign discretion. The
+spec sheet lives in docs/UI_SPEC.md. It passed one adversarial review round
+with 12 findings, all applied. The live strip becomes a summary band. KPI
+groups name the session they track. A sparkline plots token growth across
+attempts. The search strip becomes an overlay opened from a header toggle, so
+the grid keeps the space. Attempt rows are two fixed lines with a status dot
+and a signed token delta chip. Sections and tools rows carry share bars. Role
+chips tint by role. Selection draws an accent border plus the hover fill.
+Focus-visible outlines and tabular numerals join the stylesheet. The page
+still never scrolls above 1100px. Below it the grid stacks and the page
+scrolls. Panels cap at 320px.
+
 ## Implementation waves
 
 | Wave | Content | Gate |
@@ -591,6 +606,7 @@ the plugin is loaded. Earlier events are not recoverable.
 | 9 | UI round two: flat attempt rows, theme-safe selects, capped column | harness green, validate green, docslop green |
 | 10 | UI round three: panels, compactions panel, diff removed | pytest green, harness green, validate green, docslop green |
 | 11 | UI round four: fixed grid, inline row facts, self-contained styling | pytest green, harness green, validate green, docslop green |
+| 12 | UI round five: summary band, sparkline, status dots, bars, search overlay | pytest green, harness green, validate green, docslop green |
 
 The desktop surface lint runs inside `hermes plugins validate`
 (`hermes_cli/plugin_validate_desktop.py`), so wave 3 runs the same command as
