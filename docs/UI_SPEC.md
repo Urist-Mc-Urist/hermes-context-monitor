@@ -122,27 +122,39 @@ Rows keep the wave 11 facts inline: a row reads without a click.
 
 One stacked bar renders per attempt row. Segment order is prompt, tools, user,
 assistant, tool results, other. Widths are estTokens shares, chars over 4. The
-prompt segment renders the whole system prompt. Memory folds into it. The hover
-title lists the per-category estimated tokens, the memory split, and the
-provider-exact prompt_tokens when usage carries it. A null breakdown draws no
-bar. The row degrades to totals.
+prompt segment renders the whole system prompt. Memory folds into it. A null
+breakdown draws no bar. The row degrades to totals. The whole-bar title is
+gone. Hovering a segment outlines that segment only and, after a 1000 ms
+delay, a tooltip names the segment type. Mouse leave clears the outline, the
+tooltip, and the pending timer. No tooltip when the pointer leaves within 1 s.
+
+### Panel header bars
+
+One full-width stacked bar renders directly below the sections and tools panel
+heads and spans the panel width. Segments size by relative share: sections by
+share of prompt chars, tools by client-computed JSON byte size against the
+largest schema. One main color per panel, cyan for sections and orange for
+tools. Each sub-item is a hue of the panel color, stepping lightness inside a
+window measured so every step holds 3:1 or better against both card
+backgrounds. Every step follows the var-with-fallback pattern with a hex
+fallback. The hover interaction is the usage bar interaction: per-segment
+outline plus type-name tooltip after 1 s. The type name is the section label
+or the tool name.
 
 ### Sections panel
 
-Rows: label, a 64px share bar, a visible percent, chars, token estimate. The
-bar width is the section share of the prompt. The bar carries the title "N% of
-system prompt chars". A visible percent label sits beside it. Bar geometry stays
-flex-none. Text and bar keep separate flex slots. Click expands the section text
-in place, one item open, as today.
+Rows: label, chars, token estimate. The 64px share bar and the visible percent
+are gone. A full-width header bar below the panel head shows each section
+share of the prompt in the cyan hue family, one step per section. Click
+expands the section text in place, one item open, as today.
 
 ### Tools panel
 
-Rows: name in mono, share bar, a visible label, description chars, parameter
-count. The bar and the sort key are the client-computed JSON byte size of the
-schema, measured against the largest tool in the capture. The bar carries the
-title "N% of the largest schema" plus the visible label. Bar geometry stays
-flex-none. Text and bar keep separate flex slots. Rows sort descending, so the
-fattest schemas sit first. Click expands the full schema JSON in place.
+Rows: name in mono, description chars, parameter count. The share bar and the
+visible label are gone. A full-width header bar below the panel head shows
+each schema size in the orange hue family, measured against the largest
+schema. Rows sort descending, so the fattest schemas sit first. Click expands
+the full schema JSON in place.
 
 ### Messages panel
 
@@ -198,18 +210,23 @@ Colors, all with hex fallbacks for old hosts:
 | var(--ui-purple, #9e94d5) | assistant role chip tint |
 | var(--ui-orange, #db704b) | tool role chip tint |
 | var(--ui-cyan, #4c7f8c) | system role chip tint |
-| var(--ui-accent) | selection border, sparkline, bar fill |
+| var(--ui-accent) | selection border, sparkline, segment hover outline |
 | var(--ui-text-tertiary, #7c7c88) | usage bar other segment |
+| var(--ctxmon-sec-N, hex) | sections header bar, cyan hue family |
+| var(--ctxmon-tool-N, hex) | tools header bar, orange hue family |
 
 Wave 13 maps the usage bar segments to these tokens. Other is the tertiary
 token. The compression aux chip takes the purple tint. The summary marker chip
-is cyan. The restated-request marker chip is blue.
+is cyan. The restated-request marker chip is blue. Wave 14 adds the two header
+bar families: cyan steps for sections and orange steps for tools, each step a
+var-with-fallback token.
 
 The app defines every semantic token with theme-switching values. Example:
 --ui-green is #1f8a65 in light and #55a583 in dark
 (hermes-agent apps/desktop/src).
 
-Contrast, WCAG ratio against the card background, measured 2026-12-11:
+Contrast, WCAG ratio against the card background. The header bar rows measured
+2026-12-16, the rest 2026-12-11:
 
 | Pair | Light | Dark | Target |
 |---|---|---|---|
@@ -218,6 +235,8 @@ Contrast, WCAG ratio against the card background, measured 2026-12-11:
 | status dot warning | 5.02 | 9.86 | 3:1 |
 | clear action text red | 5.04 | 4.91 | 4.5:1 |
 | chip text on 14% tint | 15.05 | 9.95 | 4.5:1 |
+| header bar cyan steps | 3.14 | 3.14 | 3:1 |
+| header bar orange steps | 3.16 | 3.12 | 3:1 |
 
 Type scale:
 
@@ -232,7 +251,8 @@ Numbers use font-variant-numeric: tabular-nums. Ids, times, and JSON use the
 mono stack ui-monospace, SFMono-Regular, Menlo, monospace.
 
 Grid gap 8px. Panel head padding 6px 10px. Row padding 4px 8px.
-Summary padding 10px 14px. Bar fill is the accent at 0.35 opacity.
+Summary padding 10px 14px. The usage track is 6px and the header bar track
+8px.
 
 Hover keeps --chrome-action-hover. Selection adds the accent border.
 :focus-visible draws a 2px accent outline on every interactive element.
@@ -240,7 +260,9 @@ Hover keeps --chrome-action-hover. Selection adds the accent border.
 ## Interaction
 
 Row click selects the attempt, as today. Panel rows expand in place, one item
-per panel, remounted per attempt. The search overlay closes on result pick or
+per panel, remounted per attempt. Bar segment hover outlines the entered
+segment and names it after a 1 s delay. Mouse leave clears the outline, the
+tooltip, and the timer. The search overlay closes on result pick or
 Escape. The select pins the session, the follow link releases the pin. No
 other gesture changes state.
 
@@ -271,7 +293,7 @@ Each audit row closes against the wave 12 build.
 |---|---|---|
 | C1 | Status carries color | 11 ok dots green, 1 error dot red |
 | C2 | Filler deleted | 0 repeats |
-| C3 | Magnitude encoded | 15 share bars, 1 sparkline |
+| C3 | Magnitude encoded | 0 share bars, 2 header bars, 12 usage bars, 1 sparkline |
 | C4 | Grid favors read surfaces | messages 1026x289, raw 509x179 |
 | C5 | Search costs no layout row | overlay closed by default |
 | C6 | KPI outranks labels | 1.375rem value vs 0.625rem label |
@@ -290,6 +312,18 @@ desktop/plugin.js and the store read model. The node harness reports OK 32.
 |---|---|
 | W13 audit | five operator notes on numbering, bars, copy button, compaction detail, and usage bar drove the round |
 | W13 closure | all five notes closed in the wave 13 build |
+
+## Wave 14
+
+Three operator notes on hover tooltips and section bars closed in this wave.
+The node harness reports OK 40. The C3 row above re-measured 2026-12-16
+through tests/js/snapshot.mjs.
+
+| Row | Entry |
+|---|---|
+| W14 audit | three operator notes on the requests bar hover, the pink share bars, and panel header bars drove the round |
+| W14 closure | all three notes closed in the wave 14 build |
+| W14 re-measure | C3 row now 0 share bars, 2 header bars, 12 usage bars, 1 sparkline |
 
 ## Constraints
 

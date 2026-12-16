@@ -15,15 +15,15 @@ default = 900
 # directive. 2026-12-16: docslop docs budget --write re-derived every row
 # from measured tokens with 10% headroom (docs/WRITING.md convention) and
 # added the wave 13 plan row.
-"docs/DESIGN.md" = 10625
+"docs/DESIGN.md" = 10975
 # UI spec sheet for wave 12, v2 measured 2517 on 2026-12-11. The wave 12
 # verification table measured 2723, raised 2600 -> 2800 in the same commit.
-"docs/UI_SPEC.md" = 3675
+"docs/UI_SPEC.md" = 4150
 "README.md" = 700
 "AGENTS.md" = 375
 "docs/WRITING.md" = 1000
 "docs/TOKEN_BUDGET.md" = 550
-"docs/PLAN.md" = 4475
+"docs/PLAN.md" = 4450
 "docs/SUBMISSION.md" = 675
 
 [docs]

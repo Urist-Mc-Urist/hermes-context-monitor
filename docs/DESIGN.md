@@ -608,6 +608,14 @@ One stacked usage bar renders per attempt row. Segment order is prompt, tools, u
 
 Wave 13 changed commit granularity. It landed as one commit per task instead of one commit per wave. Unit U1 shipped five commits and unit U2 shipped eight. Each commit names its wave part and pastes the gate output. History stayed linear with no merge commits.
 
+Delta 2026-12-16, wave 14: operator feedback on hover tooltips and section bars. This delta records what shipped. It overrides the share bar and usage bar title text above where they conflict.
+
+The 64px share bar and its visible percent leave the sections and tools rows. Every other row fact stays: label, chars, token estimate, description chars, parameter count, sort order, and click-to-expand.
+
+A full-width stacked bar renders directly below both panel heads and spans the panel width. Sections size segments by share of prompt chars. Tools size segments by client-computed JSON byte size against the largest schema. One hue family per panel: cyan for sections, orange for tools. Each sub-item is a hue of the panel color, stepping lightness inside a window measured so every step holds 3:1 or better against both card backgrounds. Every step carries a hex fallback behind its token.
+
+The usage bar loses its whole breakdown title. Hovering any bar segment outlines that segment only and shows a tooltip naming the segment type after a 1000 ms delay. Mouse leave clears the outline, the tooltip, and the pending timer. The hover interaction ships once in SegmentBar and serves all three bars.
+
 ## Implementation waves
 
 | Wave | Content | Gate |
