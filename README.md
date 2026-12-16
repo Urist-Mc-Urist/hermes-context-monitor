@@ -22,8 +22,12 @@ the marketplace submission steps. The catalog entry lives at
   band carries the live context KPIs and a token growth sparkline. Every
   attempt row carries its facts inline with a status dot and a token delta.
   Sections and tools rows carry share bars, and search opens as an overlay.
+- Each attempt row carries a color-coded token usage bar that breaks the
+  request into prompt, tools, user, assistant, tool results, and other.
 - A compactions panel: what was compacted, tokens before and after, and
   messages removed.
+- The raw capture panel carries a copy button that puts the record JSON on
+  the clipboard.
 - Live category numbers from the core breakdown RPC, even before the first
   capture lands.
 

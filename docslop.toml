@@ -19,7 +19,7 @@ default = 900
 # UI spec sheet for wave 12, v2 measured 2517 on 2026-12-11. The wave 12
 # verification table measured 2723, raised 2600 -> 2800 in the same commit.
 "docs/UI_SPEC.md" = 3675
-"README.md" = 625
+"README.md" = 700
 "AGENTS.md" = 375
 "docs/WRITING.md" = 1000
 "docs/TOKEN_BUDGET.md" = 550
