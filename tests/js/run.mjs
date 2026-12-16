@@ -6,10 +6,10 @@
 // mapping, title mapping, chronological numbering, the inline attempt facts,
 // the aux chip, the usage bar helper and render, the segment hover
 // controller and segment bar, the delta chip and sparkline helpers, the
-// compaction diff helper and link row, shallow page renders, the panel
-// header bar slot and hue family spread, the row ribbons, the title-free
-// request rows, the panels, the raw copy button, the summary band, status
-// chip, and the socket accelerator.
+// compaction diff helper and link row, the two-stage compaction summary
+// extraction, shallow page renders, the panel header bar slot and hue family
+// spread, the row ribbons, the title-free request rows, the panels, the raw
+// copy button, the summary band, status chip, and the socket accelerator.
 //
 // Usage: node tests/js/run.mjs   (exit 0 and a final "OK <n>" on success)
 
@@ -824,6 +824,80 @@ check('compaction diff helper compares by JSON content', () => {
   assert.strictEqual(t.findSummaryMessage(before), null, 'missing marker falls back to the diff');
   assert.strictEqual(t.findSummaryMessage(null), null);
   assert.deepStrictEqual(t.compactionDiff(null, undefined), { kept: [], discarded: [] });
+});
+
+check('compaction summary extraction: clean marker and embedded block', () => {
+  const t = __test;
+  // Stage one keeps the wave 13 rule: content starts with the marker.
+  const clean = { role: 'user', content: '[CONTEXT COMPACTION intro]\nsummary body\n--- END OF CONTEXT SUMMARY ---\n' };
+  assert.strictEqual(t.messageMarker(clean), 'summary');
+  assert.strictEqual(t.findSummaryMessage([clean]).content, clean.content);
+  // Stage two: the embedded block in a carrier message. Extraction runs from
+  // the marker to the end marker, trimmed of trailing whitespace.
+  const carrier = {
+    role: 'assistant',
+    content: '[PRIOR CONTEXT tail]\n[END OF PRIOR CONTEXT delimiter]\n\n' +
+      '[CONTEXT COMPACTION intro]\nsummary body\n' +
+      '--- END OF CONTEXT SUMMARY --- respond below ---\n' +
+      '[STILL IN PROGRESS restated]\n',
+  };
+  assert.strictEqual(t.messageMarker(carrier), null, 'embedded content never starts with the marker');
+  const text = t.extractEmbeddedSummary(carrier.content);
+  assert.strictEqual(text, '[CONTEXT COMPACTION intro]\nsummary body', 'extraction cuts at the end marker');
+  assert(text.indexOf('STILL IN PROGRESS') < 0, 'the restated request stays out');
+  // No end marker: the first structural head at a line start ends it.
+  const noTail = { role: 'assistant', content: '[CONTEXT COMPACTION intro]\nsummary body\n[STILL IN PROGRESS restated]\nmore\n' };
+  assert.strictEqual(t.extractEmbeddedSummary(noTail.content), '[CONTEXT COMPACTION intro]\nsummary body');
+  // Mid-line quotes never end an extraction, with or without the end marker.
+  const quotedNoTail = '[CONTEXT COMPACTION intro] `quoted [STILL IN PROGRESS x]` body\nmore\n';
+  assert.strictEqual(t.extractEmbeddedSummary(quotedNoTail), '[CONTEXT COMPACTION intro] `quoted [STILL IN PROGRESS x]` body\nmore');
+  const quotedTail = '[CONTEXT COMPACTION intro] body `quoted [STILL IN PROGRESS x]`\n--- END OF CONTEXT SUMMARY ---\nrest\n';
+  assert.strictEqual(t.extractEmbeddedSummary(quotedTail), '[CONTEXT COMPACTION intro] body `quoted [STILL IN PROGRESS x]`');
+  // Neither boundary: the rest of the content.
+  assert.strictEqual(t.extractEmbeddedSummary('x [CONTEXT COMPACTION intro] tail'), '[CONTEXT COMPACTION intro] tail');
+  // Non-string content and a missing marker never extract.
+  assert.strictEqual(t.extractEmbeddedSummary(null), null);
+  assert.strictEqual(t.extractEmbeddedSummary([{ t: 1 }]), null);
+  assert.strictEqual(t.extractEmbeddedSummary('plain'), null);
+  // Role filter: tool results quote old blocks and never match.
+  const toolRow = { role: 'tool', content: '[CONTEXT COMPACTION old block]\n--- END OF CONTEXT SUMMARY ---\n' };
+  assert.strictEqual(t.findEmbeddedSummary([toolRow]), null, 'tool role must not match');
+  assert.strictEqual(t.findEmbeddedSummary([{ role: 'user', content: 'plain question' }]), null, 'no marker means no summary');
+  assert.strictEqual(t.findEmbeddedSummary([]), null);
+  assert.strictEqual(t.findEmbeddedSummary(null), null);
+  // First match in order wins across the three carrier roles.
+  const sysRow = { role: 'system', content: '[CONTEXT COMPACTION sys intro]\nsys body' };
+  assert.strictEqual(t.findEmbeddedSummary([toolRow, sysRow, carrier]), sysRow.content);
+  assert.strictEqual(t.findEmbeddedSummary([carrier]).indexOf('[CONTEXT COMPACTION'), 0);
+  // The boundary set carries the live-DB facts.
+  assert.deepStrictEqual(t.STRUCTURAL_HEADS, ['[STILL IN PROGRESS', '[ARCHIVE', '[Context Recovery', '[END OF']);
+  assert.strictEqual(t.SUMMARY_END_MARKER, '--- END OF CONTEXT SUMMARY');
+  assert.strictEqual(t.findLineStartHead('a\n[STILL IN PROGRESS b]', 0, '[STILL IN PROGRESS'), 2);
+  assert.strictEqual(t.findLineStartHead('a [STILL IN PROGRESS b]', 0, '[STILL IN PROGRESS'), -1);
+});
+
+check('compaction detail shows the summary or an explicit empty state', () => {
+  const t = __test;
+  globalThis.__CTXMON_QUERIES = {
+    'hermes-context-monitor:compaction-detail:6': {
+      data: { summary: '[CONTEXT COMPACTION intro] summary body', kept: [{ role: 'user', content: 'kept msg' }], discarded: [] },
+      error: null,
+    },
+    'hermes-context-monitor:compaction-detail:1': {
+      data: { summary: null, kept: [], discarded: [] },
+      error: null,
+    },
+  };
+  const withSummary = JSON.stringify(t.CompactionDetail({ row: { id: 6 } }));
+  assert(withSummary.indexOf('Committed summary') >= 0, 'summary label missing');
+  assert(withSummary.indexOf('summary body') >= 0, 'embedded summary text missing');
+  assert(withSummary.indexOf('kept 1') >= 0, 'kept count missing');
+  assert(withSummary.indexOf('discarded 0') >= 0, 'discarded count missing');
+  const empty = JSON.stringify(t.CompactionDetail({ row: { id: 1 } }));
+  assert(empty.indexOf('Summary not captured for this compaction.') >= 0, 'explicit empty state missing');
+  assert(empty.indexOf('Committed summary') < 0, 'no summary label without a summary');
+  assert(empty.indexOf('kept 0') >= 0, 'diff counts stay as secondary content');
+  globalThis.__CTXMON_QUERIES = {};
 });
 
 check('compaction link row draws links and plain nulls', () => {

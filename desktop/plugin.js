@@ -1183,9 +1183,22 @@ function MessagesPanel(props) {
 // Bracketed heads the committed compaction artifacts carry. The bracket is
 // part of the prefix; a match without it hits zero rows. Markers are version
 // tolerant: a missing marker falls back to the kept and discarded diff lists.
-// A row never fails on markers.
+// A row never fails on markers. Main-session compactions embed the summary
+// block mid-message, so the clean startsWith rule alone shows nothing there.
 const SUMMARY_MARKER = "[CONTEXT COMPACTION";
 const RESTATED_MARKER = "[STILL IN PROGRESS";
+// Boundary set for the embedded summary block, mapped 2026-12-16 from the
+// live store read-only. Compaction ids 6, 10, 12 embed the block in an
+// assistant carrier message; ids 7, 8, 9, 11, 13 keep the clean marker
+// message. All eight blocks carry the summary end line exactly once. When it
+// is present it ends the extraction. When it is absent, the first structural
+// head at a line start ends it; line-start matching skips marker prefixes the
+// summary body quotes mid-line. Otherwise the extraction takes the rest of
+// the content. [ARCHIVE] and [Context Recovery] do not occur in the live
+// store or in the installed host; they stay as fallback candidates. Tool
+// results quote old compaction blocks, so role tool never matches.
+const SUMMARY_END_MARKER = "--- END OF CONTEXT SUMMARY";
+const STRUCTURAL_HEADS = [RESTATED_MARKER, "[ARCHIVE", "[Context Recovery", "[END OF"];
 
 /** Marker of a committed compaction artifact. "summary" for the committed
  *  summary message, "restated" for the restated active request, null
@@ -1204,6 +1217,56 @@ function findSummaryMessage(messages) {
   const rows = Array.isArray(messages) ? messages : [];
   for (let i = 0; i < rows.length; i++) {
     if (messageMarker(rows[i]) === "summary") return rows[i];
+  }
+  return null;
+}
+
+/** Index of the first occurrence of head at a line start at or after from.
+ *  Returns -1 when none follows. Line-start matching skips marker prefixes
+ *  quoted mid-line inside a summary body. */
+function findLineStartHead(content, from, head) {
+  let at = from;
+  for (;;) {
+    at = content.indexOf(head, at);
+    if (at < 0) return -1;
+    if (at === 0 || content.charAt(at - 1) === "\n") return at;
+    at = at + head.length;
+  }
+}
+
+/** Extract the committed summary block from content that embeds it. The
+ *  block runs from the marker to the summary end marker when present, else
+ *  to the first structural head at a line start, else to the end of the
+ *  content. Trailing whitespace is trimmed. Null when the marker is absent
+ *  or the content is not a string. */
+function extractEmbeddedSummary(content) {
+  if (typeof content !== "string") return null;
+  const pos = content.indexOf(SUMMARY_MARKER);
+  if (pos < 0) return null;
+  let end = content.length;
+  const endPos = content.indexOf(SUMMARY_END_MARKER, pos);
+  if (endPos >= 0) {
+    end = endPos;
+  } else {
+    for (let i = 0; i < STRUCTURAL_HEADS.length; i++) {
+      const headPos = findLineStartHead(content, pos, STRUCTURAL_HEADS[i]);
+      if (headPos >= 0 && headPos < end) end = headPos;
+    }
+  }
+  return content.slice(pos, end).replace(/\s+$/, "");
+}
+
+/** The first message that can carry an embedded summary: role user,
+ *  assistant, or system, content containing the marker. Returns the
+ *  extracted block text, or null when no message matches. */
+function findEmbeddedSummary(messages) {
+  const rows = Array.isArray(messages) ? messages : [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const role = row && row.role;
+    if (role !== "user" && role !== "assistant" && role !== "system") continue;
+    const text = extractEmbeddedSummary(row && row.content);
+    if (text !== null) return text;
   }
   return null;
 }
@@ -1231,9 +1294,12 @@ function compactionDiff(beforeMessages, afterMessages) {
 }
 
 /** Fetch the linked before and after request records and derive the detail:
- *  the committed summary text when the marker is present, and the kept and
- *  discarded diff. A missing record degrades to an empty message list, so a
- *  null after link leaves the diff against an empty before set. */
+ *  the committed summary text when a stage finds one, and the kept and
+ *  discarded diff. The summary extracts in two stages: the first message
+ *  whose content starts with the marker, else the first user, assistant, or
+ *  system message whose content embeds the marker. A missing record degrades
+ *  to an empty message list, so a null after link leaves the diff against an
+ *  empty before set and no summary. */
 async function loadCompactionDetail(row) {
   const beforeRid = row.before && row.before.api_request_id;
   const afterRid = row.after && row.after.api_request_id;
@@ -1243,8 +1309,9 @@ async function loadCompactionDetail(row) {
   const afterMessages = afterRec && Array.isArray(afterRec.messages) ? afterRec.messages : [];
   const diff = compactionDiff(beforeMessages, afterMessages);
   const summaryMsg = findSummaryMessage(afterMessages);
+  const summary = summaryMsg ? messageText(summaryMsg) : findEmbeddedSummary(afterMessages);
   return {
-    summary: summaryMsg ? messageText(summaryMsg) : null,
+    summary: summary,
     kept: diff.kept,
     discarded: diff.discarded,
   };
@@ -1292,8 +1359,10 @@ function MessageDiffRow(props) {
 
 /** Expanded compaction detail. Fetches the linked before and after records,
  *  then shows the committed summary text, the kept and discarded diff counts
- *  with expandable lists, and the compression link. The summary marker is best
- *  effort: when it is absent, only the diff lists show. */
+ *  with expandable lists, and the compression link. The summary is the
+ *  primary content and extracts in two stages; the diff lists stay
+ *  secondary. When neither stage finds a summary, the detail shows an
+ *  explicit muted note instead of silence. */
 function CompactionDetail(props) {
   const row = props.row;
   const [openList, setOpenList] = useState(null);
@@ -1323,7 +1392,7 @@ function CompactionDetail(props) {
           _jsx("div", { className: "ctxmon-cdetail-label", children: "Committed summary" }),
           _jsx("pre", { className: "ctxmon-pre ctxmon-cdetail-summary", children: detail.summary }),
         ] })
-      : null,
+      : _jsx("div", { className: "ctxmon-muted", children: "Summary not captured for this compaction." }),
     _jsxs("div", { className: "ctxmon-cdiff", children: [
       _jsxs("button", {
         className: "ctxmon-link",
@@ -1837,6 +1906,9 @@ export const __test = {
   TOOLTIP_DELAY_MS,
   SECTION_BAR_FAMILY,
   TOOL_BAR_FAMILY,
+  SUMMARY_MARKER,
+  SUMMARY_END_MARKER,
+  STRUCTURAL_HEADS,
   AttemptsPanel,
   CompactionDetail,
   CompactionLink,
@@ -1867,7 +1939,10 @@ export const __test = {
   copyText,
   deltaLabel,
   estTokens,
+  extractEmbeddedSummary,
+  findEmbeddedSummary,
   findSummaryMessage,
+  findLineStartHead,
   fmtDuration,
   fmtStamp,
   fmtTime,
