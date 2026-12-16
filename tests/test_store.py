@@ -441,3 +441,57 @@ def test_reader_store_never_migrates(tmp_path):
     finally:
         check.close()
     assert "breakdown" not in columns
+
+
+# -- wave 13 U1: writer-only backfill -------------------------------------
+
+def test_backfill_fills_null_rows(tmp_path):
+    path = tmp_path / "backfill.db"
+    connection = sqlite3.connect(path)
+    try:
+        store = Store(db_path=path, connection=connection)
+        store.insert(sample_record())
+        with connection:
+            connection.execute("UPDATE requests SET breakdown = NULL")
+        assert store.backfill_breakdown() == 1
+        breakdown = store.get("req-1")["breakdown"]
+        assert breakdown["system_chars"] == len("# Project Context\nrules")
+        assert breakdown["memory_chars"] == 0
+        assert breakdown["user_chars"] == 5
+        assert breakdown["tools_chars"] == len(json.dumps(
+            [{"name": "read_file", "description": "read a file"}]))
+    finally:
+        connection.close()
+
+
+def test_backfill_idempotent(tmp_path):
+    path = tmp_path / "backfill.db"
+    connection = sqlite3.connect(path)
+    try:
+        store = Store(db_path=path, connection=connection)
+        store.insert(sample_record())
+        with connection:
+            connection.execute("UPDATE requests SET breakdown = NULL")
+        assert store.backfill_breakdown() == 1
+        assert store.backfill_breakdown() == 0
+        assert store.backfill_breakdown() == 0
+    finally:
+        connection.close()
+
+
+def test_backfill_noop_without_injected_connection(tmp_path):
+    store = make_store(tmp_path)
+    store.insert(sample_record())
+    conn = sqlite3.connect(store.db_path)
+    with conn:
+        conn.execute("UPDATE requests SET breakdown = NULL")
+    conn.close()
+    assert store.backfill_breakdown() == 0
+    conn = sqlite3.connect(store.db_path)
+    try:
+        value = conn.execute(
+            "SELECT breakdown FROM requests WHERE api_request_id = 'req-1'"
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    assert value is None

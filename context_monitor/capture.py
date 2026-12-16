@@ -232,6 +232,11 @@ class CaptureSink:
             record["body"] = redact_value(record["body"])
 
     def _run(self):
+        # One-shot backfill for pre-wave-13 rows. Writer thread, fail-open.
+        try:
+            self._store.backfill_breakdown()
+        except Exception:
+            logger.warning("context monitor: breakdown backfill failed", exc_info=True)
         while not self._stop.is_set():
             try:
                 item = self._queue.get(timeout=0.5)

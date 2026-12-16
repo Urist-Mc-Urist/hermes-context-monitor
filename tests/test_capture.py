@@ -1,6 +1,7 @@
 """Capture tests: fake payloads, fail-open, overflow, usage merge, links, latency."""
 
 import json
+import threading
 import time
 
 from context_monitor.capture import CaptureSink
@@ -169,6 +170,33 @@ def test_post_compaction_without_session_is_dropped(tmp_path):
     sink.on_post_compaction(session_id="", kind="proactive")
     sink.flush()
     assert store.list_compactions("") == []
+
+
+def test_sink_backfills_once_at_worker_start(tmp_path):
+    """The worker runs the one-shot backfill exactly once on start."""
+    sink, store = make_sink(tmp_path)
+    calls = []
+    done = threading.Event()
+
+    class RecordingStore:
+        def backfill_breakdown(self):
+            calls.append(1)
+            done.set()
+
+        def insert(self, record):
+            pass
+
+        def update(self, rid, **fields):
+            pass
+
+        def insert_compaction(self, record):
+            pass
+
+    sink._store = RecordingStore()
+    sink.start()
+    assert done.wait(timeout=5), "backfill never ran at worker start"
+    sink.shutdown()
+    assert len(calls) == 1
 
 
 def test_redaction_runs_before_write(tmp_path):

@@ -362,6 +362,39 @@ class Store:
                 values)
             return cursor.rowcount > 0
 
+    def backfill_breakdown(self):
+        """Fill breakdown for rows stored before wave 13. Writer path only.
+
+        The injected connection guards the write: a reader store opens by
+        db_path and returns 0 without touching the database. Rows already
+        carrying a breakdown are skipped, so the call is idempotent. The
+        worker runs it once at start; rows null after migration parse and
+        derive like the insert path.
+        """
+        if self._connection is None:
+            return 0
+        started = time.time()
+        conn = self._writer()
+        rows = conn.execute(
+            "SELECT api_request_id, system_prompt, messages, tools, sections "
+            "FROM requests WHERE breakdown IS NULL").fetchall()
+        filled = 0
+        with conn:
+            for row in rows:
+                breakdown = _derive_breakdown(
+                    row[1] or "",
+                    _load_json(row[2]) or [],
+                    _load_json(row[3]) or [],
+                    _load_json(row[4]) or [],
+                )
+                conn.execute(
+                    "UPDATE requests SET breakdown = ? WHERE api_request_id = ?",
+                    (json.dumps(breakdown), row[0]))
+                filled += 1
+        logger.info("context monitor: breakdown backfill filled %d rows in %.3fs",
+                    filled, time.time() - started)
+        return filled
+
     def insert_compaction(self, record):
         """Store one compaction event. The payload is numbers and enum-shaped
         strings only: the host hook carries no transcript content."""
