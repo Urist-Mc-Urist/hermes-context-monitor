@@ -14,8 +14,10 @@
  * top; aux chip, tools, messages, prompt size, host estimate, and model
  * below. Statuses are the three the capture writes: pending, ok, error.
  *
- * Magnitude reads as bars. Sections and tools rows carry a share bar. Role
- * chips tint by role. Selection draws an accent border plus the hover fill.
+ * Magnitude reads as bars. Sections and tools rows carry a share bar. Each
+ * attempt row carries a stacked token usage bar when its breakdown is
+ * present. Role chips tint by role. Selection draws an accent border plus
+ * the hover fill.
  *
  * Styling is self-contained. The desktop app builds Tailwind at build time
  * from its own sources, so plugin-only utility classes never compile. The
@@ -129,6 +131,8 @@ const PLUGIN_CSS = `
 .ctxmon-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ctxmon-bar { width: 64px; height: 4px; border-radius: 2px; background: var(--ui-bg-tertiary); overflow: hidden; flex: none; }
 .ctxmon-bar-fill { display: block; height: 100%; background: var(--ui-accent); opacity: 0.35; }
+.ctxmon-usagebar { display: flex; width: 100%; height: 6px; border-radius: 3px; overflow: hidden; background: var(--ui-bg-tertiary); flex: none; }
+.ctxmon-usagebar-seg { display: block; height: 100%; }
 .ctxmon-role { flex: none; font-size: 0.6875rem; padding: 1px 6px; border-radius: 4px; color: var(--ui-text-primary); background: var(--ui-bg-tertiary); }
 .ctxmon-role-user { background: var(--ui-bg-tertiary); background: color-mix(in srgb, var(--ui-blue, #0053fd) 14%, transparent); }
 .ctxmon-role-assistant { background: var(--ui-bg-tertiary); background: color-mix(in srgb, var(--ui-purple, #9e94d5) 14%, transparent); }
@@ -171,6 +175,71 @@ function compact(n) {
 
 function estTokens(chars) {
   return Math.max(0, Math.round((chars || 0) / 4));
+}
+
+/** Non-negative integer read from a breakdown field. Missing or non-finite
+ *  values count as zero so a partial breakdown never throws. */
+function bdNum(value) {
+  return typeof value === "number" && isFinite(value) && value > 0 ? value : 0;
+}
+
+/** Stacked usage bar segments from a turn breakdown. Segment order and colors
+ *  are frozen. Memory folds into the prompt segment for color, so the prompt
+ *  segment carries the whole system prompt. Widths are estTokens shares of the
+ *  row total. Null when the breakdown is null or carries no tokens, so the row
+ *  degrades to totals and draws no bar. */
+function usageSegments(breakdown) {
+  if (!breakdown || typeof breakdown !== "object") return null;
+  const systemChars = bdNum(breakdown.system_chars);
+  const memoryChars = bdNum(breakdown.memory_chars);
+  const promptOther = bdNum(breakdown.prompt_other_chars);
+  const promptChars = systemChars > 0 ? systemChars : promptOther + memoryChars;
+  const defs = [
+    { key: "prompt", label: "prompt", chars: promptChars, color: "var(--ui-cyan, #4c7f8c)" },
+    { key: "tools", label: "tools", chars: bdNum(breakdown.tools_chars), color: "var(--ui-orange, #db704b)" },
+    { key: "user", label: "user", chars: bdNum(breakdown.user_chars), color: "var(--ui-blue, #0053fd)" },
+    { key: "assistant", label: "assistant", chars: bdNum(breakdown.assistant_chars), color: "var(--ui-purple, #9e94d5)" },
+    { key: "tool results", label: "tool results", chars: bdNum(breakdown.tool_chars), color: "var(--ui-orange, #db704b)" },
+    { key: "other", label: "other", chars: bdNum(breakdown.other_chars), color: "var(--ui-text-tertiary, #7c7c88)" },
+  ];
+  let totalTokens = 0;
+  const segments = [];
+  for (let i = 0; i < defs.length; i++) {
+    const tokens = estTokens(defs[i].chars);
+    totalTokens += tokens;
+    segments.push({
+      key: defs[i].key, label: defs[i].label, chars: defs[i].chars,
+      tokens: tokens, color: defs[i].color, percent: 0,
+    });
+  }
+  if (totalTokens <= 0) return null;
+  for (let i = 0; i < segments.length; i++) {
+    segments[i].percent = (segments[i].tokens / totalTokens) * 100;
+  }
+  return segments;
+}
+
+/** Hover title for the usage bar. Lists per-category estimated tokens and the
+ *  memory split of the prompt, then the provider-exact prompt_tokens when the
+ *  usage carries it. Empty string when there is nothing to show. */
+function usageBarTitle(breakdown, usage) {
+  if (!breakdown || typeof breakdown !== "object") return "";
+  const systemChars = bdNum(breakdown.system_chars);
+  const memoryChars = bdNum(breakdown.memory_chars);
+  const promptOther = bdNum(breakdown.prompt_other_chars);
+  const promptChars = systemChars > 0 ? systemChars : promptOther + memoryChars;
+  const parts = [];
+  parts.push("prompt ~" + compact(estTokens(promptChars)) + " tok");
+  parts.push("memory ~" + compact(estTokens(memoryChars)) + " tok");
+  parts.push("tools ~" + compact(estTokens(bdNum(breakdown.tools_chars))) + " tok");
+  parts.push("user ~" + compact(estTokens(bdNum(breakdown.user_chars))) + " tok");
+  parts.push("assistant ~" + compact(estTokens(bdNum(breakdown.assistant_chars))) + " tok");
+  parts.push("tool results ~" + compact(estTokens(bdNum(breakdown.tool_chars))) + " tok");
+  parts.push("other ~" + compact(estTokens(bdNum(breakdown.other_chars))) + " tok");
+  const promptTokens = usage && typeof usage.prompt_tokens === "number" && isFinite(usage.prompt_tokens)
+    ? usage.prompt_tokens : null;
+  if (promptTokens !== null) parts.push("provider " + promptTokens + " prompt tok");
+  return parts.join(" · ");
 }
 
 function fmtAt(epochSeconds) {
@@ -538,6 +607,24 @@ function ShareBar(props) {
   });
 }
 
+/** Stacked token usage bar for one attempt row. Segments follow the frozen
+ *  order and colors; widths are estTokens shares of the row total. The hover
+ *  title lists the per-category tokens, the memory split of the prompt, and
+ *  the provider-exact prompt_tokens when usage carries it. Renders nothing
+ *  when the breakdown is null, so the row degrades to totals. */
+function UsageBar(props) {
+  const segments = usageSegments(props.breakdown);
+  if (!segments) return null;
+  return _jsx("span", {
+    className: "ctxmon-usagebar",
+    title: usageBarTitle(props.breakdown, props.usage),
+    children: segments.map((seg) => _jsx("span", {
+      className: "ctxmon-usagebar-seg",
+      style: { width: seg.percent + "%", background: seg.color },
+    }, seg.key)),
+  });
+}
+
 // -- socket accelerator ------------------------------------------------------
 
 /** Push invalidation when the backend reports a new capture. The socket is a
@@ -626,10 +713,11 @@ function SummaryBand(props) {
 /** The attempts panel: every captured API request for the selected session.
  *  Each row is two fixed lines: status, chronological number, time, delta
  *  chip, status text, duration on top; aux chip, tools, messages, prompt
- *  size, host estimate, and model below. The number is the 1-based position
- *  in the turns list, which the backend sorts by started_at ASC, so labels
- *  never reuse or skip across session rotation. Clicking a row selects it
- *  for the detail panels. */
+ *  size, host estimate, and model below. A stacked token usage bar sits
+ *  under the facts when the turn carries a breakdown. The number is the
+ *  1-based position in the turns list, which the backend sorts by
+ *  started_at ASC, so labels never reuse or skip across session rotation.
+ *  Clicking a row selects it for the detail panels. */
 function AttemptsPanel(props) {
   const turns = props.turns || [];
   const session = props.session || {};
@@ -655,10 +743,13 @@ function AttemptsPanel(props) {
             const delta = index > 0
               ? deltaLabel(turns[index - 1].approx_input_tokens, turn.approx_input_tokens)
               : null;
+            const facts = attemptFacts(turn);
             return _jsxs("button", {
               className: "ctxmon-arow" + (selected ? " ctxmon-arow-on" : ""),
               onClick: () => props.onSelect(turn.api_request_id),
-              title: turn.api_request_id,
+              title: turn.breakdown
+                ? turn.api_request_id
+                : (facts.length ? facts.join("\n") : turn.api_request_id),
               type: "button",
               children: [
                 _jsxs("span", { className: "ctxmon-arow-top", children: [
@@ -674,10 +765,11 @@ function AttemptsPanel(props) {
                   turn.aux_task
                     ? _jsx("span", { className: auxChipClass(turn.aux_task), children: turn.aux_task })
                     : null,
-                ].concat(attemptFacts(turn).map(function (fact) {
+                ].concat(facts.map(function (fact) {
                   return _jsx("span", { children: fact }, fact);
                 })),
                 }),
+                _jsx(UsageBar, { breakdown: turn.breakdown, usage: turn.usage }),
               ],
             }, turn.api_request_id);
           }) })
@@ -1277,6 +1369,7 @@ export const __test = {
   StatusChip,
   SummaryBand,
   ToolsPanel,
+  UsageBar,
   attemptFacts,
   auxChipClass,
   childMap,
@@ -1302,5 +1395,7 @@ export const __test = {
   toolName,
   toolParameters,
   toolSizeBytes,
+  usageBarTitle,
   usagePercent,
+  usageSegments,
 };
