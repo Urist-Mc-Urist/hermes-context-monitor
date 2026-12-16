@@ -590,6 +590,24 @@ Focus-visible outlines and tabular numerals join the stylesheet. The page
 still never scrolls above 1100px. Below it the grid stacks and the page
 scrolls. Panels cap at 320px.
 
+Delta 2026-12-16, wave 13: operator feedback round six. Units U1 and U2 merged before this delta. U1 extended the store read model. U2 reshaped the desktop UI. This delta records what shipped. It overrides the attempt-row and compaction text above where they conflict.
+
+The attempt row label #N is the 1-based position in the turns list the backend returns. That list is sorted by started_at ASC. The api_call_count field stops rendering. Compaction link labels use the index field of the link objects. Labels and links agree.
+
+The attempt sub-line carries an aux chip naming aux_task. The compression chip has its own class, .ctxmon-aux-compression, tinted with the theme purple variable.
+
+The sections bar carries the title "N% of system prompt chars" plus a visible percent. The tools bar carries the title "N% of the largest schema" plus a visible label. Bar geometry stays flex-none. Text and bar keep separate flex slots.
+
+The raw capture head button copies the raw capture JSON. The Clipboard API is primary. A temporary textarea with execCommand is the fallback. The label swaps to "Copied" for 1.5 s, then back. A failure shows "Copy failed". This reverses the UI_SPEC copy-button non-goal. The operator request is the authorisation.
+
+Each compaction row carries before, after, and compression link objects. A null after link draws as plain text. Clicking a link pins the linked session and selects the request. Expand shows the committed summary message text, the kept and discarded diff counts with expandable lists, and the compression link. One row opens at a time. The summary and restated-request messages match the bracketed heads `[CONTEXT COMPACTION` and `[STILL IN PROGRESS` with startsWith. A missing marker falls back to the kept and discarded diff.
+
+Response text stays outside plugin storage. The committed summary message holds the full summary inline. The detail panel shows that text labeled as the committed record. Breakdown is derived at write time. A one-shot writer-gated backfill fills legacy rows. Legacy rows show totals only until the backfill lands. list_turns degrades breakdown to null on an unmigrated database. The backend reader stays read-only.
+
+One stacked usage bar renders per attempt row. Segment order is prompt, tools, user, assistant, tool results, other. Widths are estTokens shares, chars over 4. The prompt segment renders the whole system prompt. Memory folds into it. The hover title lists the memory split and the provider-exact prompt_tokens. A null breakdown draws no bar. The row degrades to totals.
+
+Wave 13 changed commit granularity. It landed as one commit per task instead of one commit per wave. Unit U1 shipped five commits and unit U2 shipped eight. Each commit names its wave part and pastes the gate output. History stayed linear with no merge commits.
+
 ## Implementation waves
 
 | Wave | Content | Gate |
