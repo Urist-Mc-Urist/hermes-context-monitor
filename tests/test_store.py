@@ -1,12 +1,14 @@
 """Store tests: write, read, prune, FTS fallback, size cap, total cap."""
 
+import json
 import sqlite3
 import threading
 import time
 
 import pytest
 
-from context_monitor.store import Store
+from context_monitor.sections import classify
+from context_monitor.store import REQUEST_COLUMNS, Store
 
 SESSION = "20261209_120000_aaaa"
 
@@ -340,3 +342,102 @@ def test_briefs_exclude_payload(tmp_path):
     assert rows[0]["api_request_id"] == "req-1"
     assert "system_prompt" not in rows[0]
     assert store.briefs([]) == []
+
+
+# -- wave 13 U1: breakdown column and migration ---------------------------
+
+def test_insert_computes_breakdown(tmp_path):
+    store = make_store(tmp_path)
+    prompt = ("# Project Context\nproj rules\n"
+              "MEMORY (your personal notes)\nmemory text\n"
+              "USER PROFILE (who the user is)\nprofile text\n")
+    store.insert(sample_record(
+        system_prompt=prompt,
+        messages=[{"role": "user", "content": "hello"}],
+        tools=[{"name": "read_file"}],
+        sections=classify(prompt),
+    ))
+    breakdown = store.get("req-1")["breakdown"]
+    assert breakdown["system_chars"] == len(prompt)
+    # Sections tile the prompt: each memory section runs to the next marker,
+    # so both carry the trailing newline.
+    memory = (len("MEMORY (your personal notes)\nmemory text\n")
+              + len("USER PROFILE (who the user is)\nprofile text\n"))
+    assert breakdown["memory_chars"] == memory
+    assert breakdown["prompt_other_chars"] == len(prompt) - memory
+    assert breakdown["user_chars"] == 5
+    assert breakdown["tools_chars"] == len(json.dumps([{"name": "read_file"}]))
+    assert breakdown["assistant_chars"] == 0
+    assert breakdown["tool_chars"] == 0
+    assert breakdown["other_chars"] == 0
+
+
+def test_breakdown_math_list_content_and_unknown_roles(tmp_path):
+    store = make_store(tmp_path)
+    store.insert(sample_record(
+        system_prompt="",
+        messages=[
+            {"role": "user", "content": "hello"},
+            {"role": "assistant", "content": ["a", "b"]},
+            {"role": "tool", "content": [{"type": "text", "text": "x"}]},
+            {"role": "system", "content": "sys"},
+            {"content": None},
+        ],
+        tools=[],
+        sections=[],
+    ))
+    breakdown = store.get("req-1")["breakdown"]
+    assert breakdown["system_chars"] == 0
+    assert breakdown["memory_chars"] == 0
+    assert breakdown["user_chars"] == 5
+    assert breakdown["assistant_chars"] == len(json.dumps(["a", "b"]))
+    assert breakdown["tool_chars"] == len(json.dumps([{"type": "text", "text": "x"}]))
+    assert breakdown["other_chars"] == 3
+
+
+PRE_WAVE13_REQUEST_COLUMNS = ", ".join(
+    column for column in REQUEST_COLUMNS if not column.startswith("breakdown"))
+
+
+def make_legacy_db(path):
+    """A requests table as stored before wave 13: no breakdown column."""
+    conn = sqlite3.connect(path)
+    with conn:
+        conn.execute("CREATE TABLE requests (%s)" % PRE_WAVE13_REQUEST_COLUMNS)
+        conn.execute(
+            "INSERT INTO requests (api_request_id, session_id, started_at, "
+            "system_prompt, messages, tools, sections) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            ("legacy-1", SESSION, time.time(), "# Project Context\nrules",
+             json.dumps([{"role": "user", "content": "hello"}]),
+             json.dumps([]), "[]"))
+    conn.close()
+
+
+def test_init_migrates_breakdown_column(tmp_path):
+    """The injected connection migrates an old database. The writer owns it."""
+    path = tmp_path / "legacy.db"
+    make_legacy_db(path)
+    connection = sqlite3.connect(path)
+    try:
+        store = Store(db_path=path, connection=connection)
+        columns = [row[1] for row in connection.execute(
+            "PRAGMA table_info(requests)")]
+        assert "breakdown" in columns
+        assert store.stats()["requests"] == 1
+    finally:
+        connection.close()
+
+
+def test_reader_store_never_migrates(tmp_path):
+    """The backend reader opens by db_path only and never writes."""
+    path = tmp_path / "legacy.db"
+    make_legacy_db(path)
+    store = Store(db_path=path)
+    check = sqlite3.connect(path)
+    try:
+        columns = [row[1] for row in check.execute(
+            "PRAGMA table_info(requests)")]
+    finally:
+        check.close()
+    assert "breakdown" not in columns

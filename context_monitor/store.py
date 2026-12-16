@@ -6,8 +6,11 @@ Retention prunes on write: count cap, age cap, total-bytes cap.
 """
 
 import json
+import logging
 import sqlite3
 import time
+
+logger = logging.getLogger("hermes.context_monitor")
 
 SCHEMA_VERSION = 1
 
@@ -42,6 +45,7 @@ REQUEST_COLUMNS = (
     "tools TEXT",
     "body TEXT",
     "sections TEXT",
+    "breakdown TEXT",
     "aux_task TEXT",
     "parent_session_id TEXT",
     "child_session_id TEXT",
@@ -92,6 +96,76 @@ def _largest_fit(messages, payload, size, sections_len, cap):
     return low
 
 
+def _content_chars(content):
+    """Content char count, mirroring the UI message counter.
+
+    Strings count len. Null counts zero. List or dict content counts
+    len(json.dumps(value)).
+    """
+    if isinstance(content, str):
+        return len(content)
+    if content is None:
+        return 0
+    return len(json.dumps(content))
+
+
+def _load_json(value):
+    """Parse a stored JSON column. Null and malformed stay null."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return json.loads(value)
+    except ValueError:
+        return None
+
+
+MEMORY_LABELS = ("memory", "user profile")
+
+
+def _section_chars(section):
+    if not isinstance(section, dict):
+        return 0
+    start = section.get("start")
+    end = section.get("end")
+    if isinstance(start, (int, float)) and isinstance(end, (int, float)):
+        return max(0, int(end) - int(start))
+    return 0
+
+
+def _derive_breakdown(system_prompt, messages, tools, sections):
+    """Per-request content char counts for the UI breakdown bar.
+
+    The frozen rule lives in docs/PLAN.md, wave 13. Sections come from the
+    stored sections column, so insert and the one-shot backfill agree.
+    """
+    system_chars = len(system_prompt or "")
+    memory_chars = sum(_section_chars(section) for section in sections or []
+                       if isinstance(section, dict)
+                       and section.get("label") in MEMORY_LABELS)
+    role_keys = {"user": "user_chars", "assistant": "assistant_chars",
+                 "tool": "tool_chars"}
+    counts = {"user_chars": 0, "assistant_chars": 0, "tool_chars": 0,
+              "other_chars": 0}
+    for message in messages or []:
+        if isinstance(message, dict):
+            key = role_keys.get(message.get("role"), "other_chars")
+            content = message.get("content")
+        else:
+            key = "other_chars"
+            content = message
+        counts[key] += _content_chars(content)
+    return {
+        "system_chars": system_chars,
+        "memory_chars": memory_chars,
+        "prompt_other_chars": system_chars - memory_chars,
+        "tools_chars": len(json.dumps(tools if tools is not None else [])),
+        "user_chars": counts["user_chars"],
+        "assistant_chars": counts["assistant_chars"],
+        "tool_chars": counts["tool_chars"],
+        "other_chars": counts["other_chars"],
+    }
+
+
 class Store:
     """One request record per API attempt, with a sessions index."""
 
@@ -134,6 +208,10 @@ class Store:
         with conn:
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS requests (%s)" % ", ".join(REQUEST_COLUMNS))
+            if self._connection is not None:
+                # Migration is a write. Only the injected writer connection
+                # runs it, so the dashboard backend reader never writes.
+                self._migrate_breakdown(conn)
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS sessions ("
                 "session_id TEXT PRIMARY KEY, request_count INTEGER DEFAULT 0, "
@@ -163,6 +241,23 @@ class Store:
             else:
                 self._fts_active = False
 
+    def _migrate_breakdown(self, conn):
+        """Add the breakdown column to a pre-wave-13 requests table.
+
+        The PRAGMA check skips fresh and already-migrated databases. A
+        duplicate-column OperationalError means another writer raced the
+        ALTER; every other error propagates.
+        """
+        columns = [row[1] for row in conn.execute(
+            "PRAGMA table_info(requests)").fetchall()]
+        if "breakdown" in columns:
+            return
+        try:
+            conn.execute("ALTER TABLE requests ADD COLUMN breakdown TEXT")
+        except sqlite3.OperationalError as exc:
+            if "duplicate column" not in str(exc).lower():
+                raise
+
     # -- writes ------------------------------------------------------------
 
     def insert(self, record):
@@ -176,11 +271,18 @@ class Store:
             "tools": record.get("tools") or [],
             "body": record.get("body"),
         }
-        sections = json.dumps(record.get("sections") or [])
+        sections_value = record.get("sections") or []
+        sections = json.dumps(sections_value)
         payload, truncated = self._fit_payload(payload, len(sections.encode("utf-8")))
         system_prompt = payload.get("system_prompt") or ""
         encoded = {key: json.dumps(value) for key, value in payload.items()
                    if key != "system_prompt"}
+        breakdown = _derive_breakdown(
+            system_prompt,
+            payload.get("messages") or [],
+            payload.get("tools") or [],
+            sections_value,
+        )
         payload_bytes = (len(system_prompt.encode("utf-8"))
                          + sum(len(value.encode("utf-8")) for value in encoded.values())
                          + len(sections.encode("utf-8")))
@@ -219,6 +321,7 @@ class Store:
                     encoded["tools"],
                     encoded["body"],
                     sections,
+                    json.dumps(breakdown),
                     record.get("aux_task"),
                     record.get("parent_session_id"),
                     record.get("child_session_id"),
@@ -393,7 +496,7 @@ class Store:
             if row is None:
                 return None
             record = dict(row)
-            for key in ("usage", "error", "sections"):
+            for key in ("usage", "error", "sections", "breakdown"):
                 value = record.get(key)
                 if isinstance(value, str):
                     try:
