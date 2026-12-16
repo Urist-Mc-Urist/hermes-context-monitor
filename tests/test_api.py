@@ -8,6 +8,7 @@ stub keeps these direct calls deterministic on any interpreter.
 
 import asyncio
 import importlib.util
+import json
 import sys
 import time
 import types
@@ -147,6 +148,41 @@ def test_session_compactions(api):
     assert payload["compactions"][0]["kind"] == "proactive"
     assert payload["compactions"][0]["before_tokens"] == 90000
     assert payload["compactions"][1]["kind"] == "micro"
+
+
+def test_session_turns_carry_wave13_fields(api):
+    """The frozen turn row contract, through the dashboard handler."""
+    module, store = api
+    store.insert(sample_record(rid="req-1", usage={"prompt_tokens": 4321}))
+    store.insert(sample_record(rid="aux-1", aux_task="compression"))
+    payload = module.session_turns(SESSION)
+    turns = payload["turns"]
+    assert turns[0]["aux_task"] is None
+    assert turns[0]["usage"] == {"prompt_tokens": 4321}
+    assert turns[0]["breakdown"]["user_chars"] == 5
+    assert turns[1]["aux_task"] == "compression"
+    assert turns[1]["usage"] is None
+    # The dashboard serves rows as JSON. Rows must serialize.
+    json.dumps(payload)
+
+
+def test_session_compactions_carry_links(api):
+    """The frozen link contract, through the dashboard handler."""
+    module, store = api
+    base = time.time()
+    store.insert(sample_record(rid="old-1", session_id="old-sid", started_at=base))
+    store.insert(sample_record(rid="aux-comp", session_id="",
+                               aux_task="compression", started_at=base + 1))
+    store.insert_compaction({"session_id": "old-sid", "old_session_id": "",
+                             "kind": "summarize", "at": base + 2})
+    payload = module.session_compactions("old-sid")
+    row = payload["compactions"][0]
+    assert row["before"] == {"api_request_id": "old-1", "session_id": "old-sid",
+                             "index": 1}
+    assert row["after"] is None
+    assert row["compression"] == {"api_request_id": "aux-comp", "session_id": "",
+                                  "index": 1}
+    json.dumps(payload)
 
 
 def test_clear_requires_confirmation_header(api):

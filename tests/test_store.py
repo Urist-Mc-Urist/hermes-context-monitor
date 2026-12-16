@@ -590,3 +590,23 @@ def test_compaction_links_null_when_no_requests(tmp_path):
     assert row["before"] is None
     assert row["after"] is None
     assert row["compression"] is None
+
+
+# -- wave 13 U1 task 5: the full legacy path --------------------------------
+
+def test_migrated_legacy_row_backfills(tmp_path):
+    """Init migrates the old database, then the backfill fills the old row."""
+    path = tmp_path / "legacy.db"
+    make_legacy_db(path)
+    connection = sqlite3.connect(path)
+    try:
+        store = Store(db_path=path, connection=connection)
+        assert store.backfill_breakdown() == 1
+        breakdown = store.get("legacy-1")["breakdown"]
+        assert breakdown["system_chars"] == len("# Project Context\nrules")
+        assert breakdown["memory_chars"] == 0
+        assert breakdown["user_chars"] == 5
+        assert breakdown["tools_chars"] == len("[]")
+        assert breakdown["other_chars"] == 0
+    finally:
+        connection.close()
