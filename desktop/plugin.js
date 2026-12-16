@@ -10,9 +10,9 @@
  * its session. The sparkline plots approx_input_tokens across attempts.
  *
  * The attempts panel lists every captured request as two fixed rows: a status
- * dot, call number, time, delta chip, status, and duration on top; tools,
- * messages, prompt size, host estimate, and model below. Statuses are the
- * three the capture writes: pending, ok, error.
+ * dot, chronological row number, time, delta chip, status, and duration on
+ * top; tools, messages, prompt size, host estimate, and model below.
+ * Statuses are the three the capture writes: pending, ok, error.
  *
  * Magnitude reads as bars. Sections and tools rows carry a share bar. Role
  * chips tint by role. Selection draws an accent border plus the hover fill.
@@ -615,9 +615,12 @@ function SummaryBand(props) {
 // -- attempts ----------------------------------------------------------------
 
 /** The attempts panel: every captured API request for the selected session.
- *  Each row is two fixed lines: status, call number, time, delta chip,
- *  status text, duration on top; tools, messages, prompt size, host estimate,
- *  and model below. Clicking a row selects it for the detail panels. */
+ *  Each row is two fixed lines: status, chronological number, time, delta
+ *  chip, status text, duration on top; tools, messages, prompt size, host
+ *  estimate, and model below. The number is the 1-based position in the
+ *  turns list, which the backend sorts by started_at ASC, so labels never
+ *  reuse or skip across session rotation. Clicking a row selects it for the
+ *  detail panels. */
 function AttemptsPanel(props) {
   const turns = props.turns || [];
   const session = props.session || {};
@@ -651,7 +654,7 @@ function AttemptsPanel(props) {
               children: [
                 _jsxs("span", { className: "ctxmon-arow-top", children: [
                   _jsx("span", { className: "ctxmon-dot " + statusDotClass(turn.status), "aria-hidden": "true" }),
-                  _jsx("span", { className: "ctxmon-num ctxmon-mono", children: "#" + (turn.api_call_count || 0) }),
+                  _jsx("span", { className: "ctxmon-num ctxmon-mono", children: "#" + (index + 1) }),
                   _jsx("span", { className: "ctxmon-time ctxmon-mono", children: fmtTime(turn.started_at) }),
                   delta !== null ? _jsx("span", { className: "ctxmon-delta ctxmon-mono", children: delta }) : null,
                   _jsx("span", { className: "ctxmon-spacer" }),
