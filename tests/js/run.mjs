@@ -7,8 +7,9 @@
 // the aux chip, the usage bar helper and render, the segment hover
 // controller and segment bar, the delta chip and sparkline helpers, the
 // compaction diff helper and link row, shallow page renders, the panel
-// header bar slot and hue family spread, the row ribbons, the panels, the
-// raw copy button, the summary band, status chip, and the socket accelerator.
+// header bar slot and hue family spread, the row ribbons, the title-free
+// request rows, the panels, the raw copy button, the summary band, status
+// chip, and the socket accelerator.
 //
 // Usage: node tests/js/run.mjs   (exit 0 and a final "OK <n>" on success)
 
@@ -686,19 +687,20 @@ check('tools header bar measures against the largest schema', () => {
 });
 
 /** Collect every row button of a shallow tree, in order. */
-function collectRows(node, out) {
+function collectRows(node, out, prefix) {
+  const want = prefix || 'ctxmon-row';
   if (node === null || node === undefined || node === false || node === true) return out;
   if (Array.isArray(node)) {
-    for (let i = 0; i < node.length; i++) collectRows(node[i], out);
+    for (let i = 0; i < node.length; i++) collectRows(node[i], out, prefix);
     return out;
   }
   if (typeof node !== 'object' || !node.type) return out;
   const props = node.props || {};
   if (node.type === 'button' && typeof props.className === 'string' &&
-      props.className.indexOf('ctxmon-row') === 0) {
+      props.className.indexOf(want) === 0) {
     out.push(node);
   }
-  collectRows(props.children, out);
+  collectRows(props.children, out, prefix);
   return out;
 }
 
@@ -738,6 +740,32 @@ check('row ribbons match the header bar segment colors', () => {
   assert.strictEqual(toolRows[0].props.children[1].props.className, 'ctxmon-label ctxmon-mono', 'tool label must follow the ribbon');
   const empty = t.SectionsPanel({ detail: { sections: [] } });
   assert.strictEqual(collectRows(empty, []).length, 0, 'no rows without sections');
+});
+
+check('request rows carry no native title tooltip', () => {
+  const t = __test;
+  const tree = t.AttemptsPanel({
+    onSelect: () => {},
+    selectedId: 'r2',
+    session: { session_id: SID },
+    titles: {},
+    turns: [
+      { api_request_id: 'r1', status: 'ok', started_at: 10.0, model: 'm', duration_ms: 900, breakdown: { system: 40, user: 60 } },
+      { api_request_id: 'r2', status: 'ok', started_at: 11.0, model: 'm', duration_ms: 800, tool_count: 2, message_count: 4 },
+    ],
+  });
+  const rows = collectRows(tree, [], 'ctxmon-arow');
+  assert.strictEqual(rows.length, 2, 'one row per turn');
+  for (let i = 0; i < rows.length; i++) {
+    assert.strictEqual(rows[i].props.title, undefined, 'request rows must not carry a title tooltip');
+    assert.strictEqual(typeof rows[i].props.onClick, 'function', 'row selection stays wired');
+    assert.strictEqual(rows[i].props.children.length, 3, 'row facts and usage bar stay in place');
+  }
+  assert(rows[1].props.className.indexOf('ctxmon-arow-on') >= 0, 'selection still marks the row');
+  // The wave 14 segment hover stays untouched: same delay constant, same rules.
+  assert.strictEqual(t.TOOLTIP_DELAY_MS, 1000, 'segment tooltip delay must stay 1000 ms');
+  assert(__test.PLUGIN_CSS.indexOf('.ctxmon-seg-on') >= 0, 'segment outline rule must stay');
+  assert(__test.PLUGIN_CSS.indexOf('.ctxmon-segtip') >= 0, 'segment tooltip rule must stay');
 });
 
 check('raw panel carries the copy button only with a capture', () => {

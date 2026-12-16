@@ -926,7 +926,8 @@ function SummaryBand(props) {
  *  under the facts when the turn carries a breakdown. The number is the
  *  1-based position in the turns list, which the backend sorts by
  *  started_at ASC, so labels never reuse or skip across session rotation.
- *  Clicking a row selects it for the detail panels. */
+ *  Clicking a row selects it for the detail panels. Rows carry no native
+ *  title tooltip; the full request text stays in the detail panels. */
 function AttemptsPanel(props) {
   const turns = props.turns || [];
   const session = props.session || {};
@@ -956,9 +957,6 @@ function AttemptsPanel(props) {
             return _jsxs("button", {
               className: "ctxmon-arow" + (selected ? " ctxmon-arow-on" : ""),
               onClick: () => props.onSelect(turn.api_request_id),
-              title: turn.breakdown
-                ? turn.api_request_id
-                : (facts.length ? facts.join("\n") : turn.api_request_id),
               type: "button",
               children: [
                 _jsxs("span", { className: "ctxmon-arow-top", children: [
