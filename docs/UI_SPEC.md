@@ -135,15 +135,24 @@ tooltip, and the pending timer. No tooltip when the pointer leaves within 1 s.
 One full-width stacked bar renders directly below the sections and tools panel
 heads and spans the panel width. Segments size by relative share: sections by
 share of prompt chars, tools by client-computed JSON byte size against the
-largest schema. One main color per panel, cyan for sections and orange for
-tools. Each sub-item steps hue, saturation, and lightness together inside a
-window measured so every step holds 3:1 or better against both card
-backgrounds.
+largest schema.
 
-The window spans counts 1 to 12 on the continuous step path. Every step
+Sections keep the cyan hue family: hue, saturation, and lightness step
+together inside the family window. The operator released the single-hue
+constraint for tools in wave 16. Tools spread a categorical wheel. Hues step
+evenly around the wheel from the 20 degree offset. Saturation steps down the
+index. The lightness of each step is solved so the relative luminance lands
+on a target that steps up the index. Both palettes keep every step at 3:1 or
+better against both card backgrounds.
+
+Both palettes span counts 1 to 12 on the continuous step path. Every step
 follows the var-with-fallback pattern with a hex fallback. The hover
 interaction is the usage bar interaction: per-segment outline plus type-name
-tooltip after 1 s. The type name is the section label or the tool name.
+tooltip after 1 s. The type name is the section label or the tool name. The
+harness drives the tools bar end to end. Entering a segment starts the
+tooltip timer at exactly 1 s. The tooltip names the tool. The entered segment
+carries the outline class. Leave clears the outline, the tooltip, and the
+pending timer.
 
 ### Sections panel
 
@@ -157,10 +166,10 @@ segment. Click expands the section text in place, one item open, as today.
 
 Rows: name in mono, description chars, parameter count. The share bar and the
 visible label are gone. A full-width header bar below the panel head shows
-each schema size in the orange hue family, measured against the largest
-schema. Each row carries a 4px ribbon at its leading edge in the same color
-as its header bar segment. Rows sort descending, so the fattest schemas sit
-first. Click expands the full schema JSON in place.
+each schema size in the categorical wheel palette, measured against the
+largest schema. Each row carries a 4px ribbon at its leading edge in the same
+color as its header bar segment. Rows sort descending, so the fattest schemas
+sit first. Click expands the full schema JSON in place.
 
 ### Messages panel
 
@@ -176,11 +185,28 @@ The reason takes the full width and truncates with an ellipsis.
 
 Each row carries a link row with before, after, and compression labels. A null
 after link draws as plain text. Clicking a link pins the linked session and
-selects the request. Expand shows the committed summary message text, the kept
-and discarded diff counts with expandable lists, and the compression link. One
-row opens at a time. The summary and restated-request messages match the
-bracketed heads `[CONTEXT COMPACTION` and `[STILL IN PROGRESS` with startsWith.
-A missing marker falls back to the kept and discarded diff.
+selects the request. Expand shows the committed summary text, the kept
+and discarded diff counts with expandable lists, and the compression link.
+The summary is the primary content and renders verbatim in the scrollable
+summary block. The diff lists stay secondary. One row opens at a time.
+
+The summary extraction runs in two stages. Stage one takes the first message
+whose content startsWith the `[CONTEXT COMPACTION` marker, the clean form the
+subagent sessions store. Stage two takes the first user, assistant, or system
+message whose content contains the marker, the embedded form the main sessions
+store inside the prior-context handoff. Role tool never matches, because tool
+results quote old compaction blocks.
+
+The embedded block runs from the marker to the summary end line
+`--- END OF CONTEXT SUMMARY` when that line follows. Otherwise it runs to the
+first structural head at a line start. Otherwise it runs to the end of the
+content. The boundary set is the summary end line plus the structural heads
+`[STILL IN PROGRESS`, `[ARCHIVE`, `[Context Recovery`, `[END OF`. Line-start
+matching skips marker prefixes the summary body quotes mid-line. The set was
+mapped from the live store read-only on 2026-12-16 across compaction ids 6,
+10, and 12. Both stages can come up empty. The detail then renders "Summary
+not captured for this compaction." instead of silence. The restated-request
+message matches the `[STILL IN PROGRESS` head with startsWith.
 
 ### Raw capture panel
 
@@ -219,15 +245,17 @@ Colors, all with hex fallbacks for old hosts:
 | var(--ui-accent) | selection border, sparkline, segment hover outline |
 | var(--ui-text-tertiary, #7c7c88) | usage bar other segment |
 | var(--ctxmon-sec-N, hex) | sections header bar and row ribbons, cyan hue family |
-| var(--ctxmon-tool-N, hex) | tools header bar and row ribbons, orange hue family |
+| var(--ctxmon-tool-N, hex) | tools header bar and row ribbons, categorical wheel palette |
 
 Wave 13 maps the usage bar segments to these tokens. Other is the tertiary
 token. The compression aux chip takes the purple tint. The summary marker chip
 is cyan. The restated-request marker chip is blue. Wave 14 adds the two header
 bar families: cyan steps for sections and orange steps for tools, each step a
 var-with-fallback token. Wave 15 widens both families across hue, saturation,
-and lightness. Every sections and tools row ribbon renders the token of its
-header bar segment.
+and lightness. Wave 16 replaces the tools orange family with the categorical
+wheel: hues step around the wheel and each step lightness is solved against
+the contrast band. Every sections and tools row ribbon renders the token of
+its header bar segment.
 
 The app defines every semantic token with theme-switching values. Example:
 --ui-green is #1f8a65 in light and #55a583 in dark
@@ -244,7 +272,9 @@ Contrast, WCAG ratio against the card background. The header bar rows measured
 | clear action text red | 5.04 | 4.91 | 4.5:1 |
 | chip text on 14% tint | 15.05 | 9.95 | 4.5:1 |
 | header bar cyan steps | 3.06 | 3.10 | 3:1 |
-| header bar orange steps | 4.20 | 3.11 | 3:1 |
+| tools wheel steps | 3.17 | 3.29 | 3:1 |
+
+The cyan and tools rows hold the worst case over counts 1 to 12.
 
 Type scale:
 
@@ -342,6 +372,16 @@ tooltip closed in this wave. The node harness reports OK 42.
 |---|---|
 | W15 audit | three operator notes on the header bar hue spread, the row ribbons, and the request row tooltip drove the round |
 | W15 closure | all three notes closed in the wave 15 build |
+
+## Wave 16
+
+Three operator notes on the compaction summary text, the tools palette, and
+the tools bar hover closed in this wave. The node harness reports OK 46.
+
+| Row | Entry |
+|---|---|
+| W16 audit | three operator notes on the compaction summary, the tools hue spread, and the tools bar hover drove the round |
+| W16 closure | all three notes closed in the wave 16 build |
 
 ## Constraints
 

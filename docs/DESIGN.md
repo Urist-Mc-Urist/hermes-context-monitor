@@ -624,6 +624,20 @@ Each sections and tools row carries a 4px ribbon at its leading edge. The ribbon
 
 The request rows lose their native title tooltip. The long request name stays in the detail panels. The wave 14 segment hover stays exactly as shipped.
 
+Delta 2026-12-16, wave 16: operator feedback on the compaction summary text, the tools palette, and the tools bar hover. This delta records what shipped. It overrides the startsWith summary extraction text above where they conflict.
+
+Main-session compactions embed the committed summary block mid-message inside an assistant carrier message, so the startsWith rule alone found nothing there. The compaction detail now extracts in two stages. Stage one keeps the clean marker message. Stage two takes the first user, assistant, or system message whose content contains the marker. Role tool never matches, because tool results quote old compaction blocks.
+
+The embedded block runs from the marker to the summary end line '--- END OF CONTEXT SUMMARY' when that line follows. Otherwise it runs to the first structural head at a line start. Otherwise it runs to the end of the content. The structural head set is [STILL IN PROGRESS, [ARCHIVE, [Context Recovery, [END OF. It was mapped from the live store read-only across compaction ids 6, 10, and 12.
+
+The summary renders as the primary content in the scrollable summary block. The kept and discarded diff lists stay secondary. Both stages can come up empty. The detail then renders 'Summary not captured for this compaction.' instead of silence.
+
+The tools header bar drops the orange hue family for a categorical wheel. Hues step evenly around the wheel from the 20 degree offset, so adjacent segments sit 360/count degrees apart. Saturation steps down the index. The lightness of each step is solved so the relative luminance lands on a target that steps up the index inside the contrast band.
+
+Both palettes keep every step at 3:1 or better against both card backgrounds. The worst measured step keeps 3.17:1 on light and 3.29:1 on dark. Sections keep the cyan family unchanged. The token mechanism and the ribbon match from one shared color array stay intact.
+
+The tools header bar hover verifies end to end against the shared SegmentBar interaction. Entering a segment starts the tooltip timer at exactly 1000 ms. The tooltip names the tool. The entered segment carries the outline class. Leave clears the outline, the tooltip, and the pending timer. The harness drives the tools chain with fake payloads. No hover timing or sections and requests behavior changed.
+
 ## Implementation waves
 
 | Wave | Content | Gate |
