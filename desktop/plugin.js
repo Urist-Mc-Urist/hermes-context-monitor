@@ -14,11 +14,12 @@
  * top; aux chip, tools, messages, prompt size, host estimate, and model
  * below. Statuses are the three the capture writes: pending, ok, error.
  *
- * Magnitude reads as bars. Sections and tools rows carry facts only. Each
- * attempt row carries a stacked token usage bar when its breakdown is
- * present. Hovering a bar segment outlines it and names it after a 1 s
- * delay. Role chips tint by role. Selection draws an accent border plus
- * the hover fill.
+ * Magnitude reads as bars. Sections and tools rows carry facts only. Both
+ * detail panels carry a full-width header bar below the panel head, one hue
+ * family per panel. Each attempt row carries a stacked token usage bar when
+ * its breakdown is present. Hovering a bar segment outlines it and names it
+ * after a 1 s delay. Role chips tint by role. Selection draws an accent
+ * border plus the hover fill.
  *
  * Styling is self-contained. The desktop app builds Tailwind at build time
  * from its own sources, so plugin-only utility classes never compile. The
@@ -59,6 +60,16 @@ const STALE_MS = 60000;
 const TITLES_STALE_MS = 300000;
 const TITLES_LIMIT = 200;
 const TOOLTIP_DELAY_MS = 1000;
+// Panel header bar hue families. Sections take the cyan family of the usage
+// bar prompt segment, tools take the orange family of the tools segment. The
+// lightness windows hold every step at 3:1 or better against both card
+// backgrounds, measured 2026-12-16 at 52% saturation.
+const SECTION_BAR_HUE = 192;
+const SECTION_BAR_FROM = 35;
+const SECTION_BAR_TO = 47;
+const TOOL_BAR_HUE = 22;
+const TOOL_BAR_FROM = 41;
+const TOOL_BAR_TO = 56;
 
 let CTX = null;
 
@@ -145,6 +156,8 @@ const PLUGIN_CSS = `
 .ctxmon-time { flex: none; color: var(--ui-text-secondary); font-size: 0.75rem; }
 .ctxmon-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ctxmon-usagebar { position: relative; display: block; width: 100%; flex: none; }
+.ctxmon-headerbar { position: relative; display: block; width: 100%; flex: none; }
+.ctxmon-headerbar .ctxmon-segtrack { height: 8px; }
 .ctxmon-segtrack { display: flex; width: 100%; height: 6px; border-radius: 3px; overflow: hidden; background: var(--ui-bg-tertiary); }
 .ctxmon-seg { display: block; height: 100%; }
 .ctxmon-seg-on { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
@@ -384,6 +397,51 @@ function sharePercent(value, total) {
   return Math.max(4, Math.round((value / total) * 100));
 }
 
+/** Raw share percent for a stacked bar: no floor, so the segments of one bar
+ *  tile exactly 100. Zero when the total is missing. */
+function rawSharePercent(value, total) {
+  if (!total || total <= 0) return 0;
+  return (value / total) * 100;
+}
+
+/** Convert one HSL color to hex, standard sRGB conversion. Feeds the header
+ *  bar hue families. */
+function hslToHex(h, s, l) {
+  const sat = s / 100;
+  const lig = l / 100;
+  const c = (1 - Math.abs(2 * lig - 1)) * sat;
+  const hp = (((h % 360) + 360) % 360) / 60;
+  const x = c * (1 - Math.abs((hp % 2) - 1));
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (hp < 1) { r = c; g = x; }
+  else if (hp < 2) { r = x; g = c; }
+  else if (hp < 3) { g = c; b = x; }
+  else if (hp < 4) { g = x; b = c; }
+  else if (hp < 5) { r = x; b = c; }
+  else { r = c; b = x; }
+  const m = lig - c / 2;
+  function channel(value) {
+    const hex = Math.round((value + m) * 255).toString(16);
+    return hex.length === 1 ? "0" + hex : hex;
+  }
+  return "#" + channel(r) + channel(g) + channel(b);
+}
+
+/** Hue family for one panel header bar. One hue per panel, lightness steps
+ *  inside the caller window so every step holds 3:1 or better against both
+ *  card backgrounds. Every step follows the var-with-fallback pattern with a
+ *  hex fallback, so a host can override a step token. */
+function headerBarColors(kind, hue, count, from, to) {
+  const colors = [];
+  for (let i = 0; i < count; i++) {
+    const light = count > 1 ? from + ((to - from) * i) / (count - 1) : (from + to) / 2;
+    colors.push("var(--ctxmon-" + kind + "-" + i + ", " + hslToHex(hue, 52, light) + ")");
+  }
+  return colors;
+}
+
 /** The facts one attempt sub row shows. The panel title names the surface,
  *  so the rows carry numbers only. */
 function attemptFacts(turn) {
@@ -608,8 +666,9 @@ function LinkButton(props) {
   });
 }
 
-/** One panel: title bar plus content that fills the panel. The panel scrolls
- *  inside its own bounds, so a tall panel never forces a page scroll. */
+/** One panel: title bar, an optional full-width header bar directly below
+ *  the head, and content that fills the panel. The panel scrolls inside its
+ *  own bounds, so a tall panel never forces a page scroll. */
 function Panel(props) {
   return _jsxs("section", {
     className: "ctxmon-panel" + (props.className ? " " + props.className : ""),
@@ -620,6 +679,7 @@ function Panel(props) {
         props.trailing ? _jsx("span", { className: "ctxmon-panel-meta", children: props.trailing }) : null,
         props.headAction || null,
       ] }),
+      props.headerBar || null,
       _jsx("div", { className: "ctxmon-panel-body", children: props.children }),
     ],
   });
@@ -954,8 +1014,10 @@ function sectionKey(section) {
 }
 
 /** System prompt sections. Each row carries the section label, chars, and
- *  token estimate. Clicking a row expands the section text in place, one
- *  item open at a time. The page remounts the panel per attempt. */
+ *  token estimate. A full-width header bar below the panel head shows each
+ *  section share of the prompt in the cyan hue family. Clicking a row
+ *  expands the section text in place, one item open at a time. The page
+ *  remounts the panel per attempt. */
 function SectionsPanel(props) {
   const sections = (props.detail && props.detail.sections) || [];
   const [openKey, setOpenKey] = useState(null);
@@ -963,6 +1025,17 @@ function SectionsPanel(props) {
   for (let i = 0; i < sections.length; i++) {
     totalChars += Math.max(0, (sections[i].end || 0) - (sections[i].start || 0));
   }
+  const colors = headerBarColors("sec", SECTION_BAR_HUE, sections.length,
+    SECTION_BAR_FROM, SECTION_BAR_TO);
+  const headerSegments = sections.map(function (section, index) {
+    const chars = Math.max(0, (section.end || 0) - (section.start || 0));
+    return {
+      key: sectionKey(section),
+      label: section.label || "(unnamed)",
+      percent: rawSharePercent(chars, totalChars),
+      color: colors[index],
+    };
+  });
   return _jsx(Panel, {
     className: "ctxmon-area-sections",
     icon: "file",
@@ -970,6 +1043,9 @@ function SectionsPanel(props) {
     trailing: sections.length
       ? sections.length + " sections · ~" + compact(estTokens(totalChars)) + " tok est."
       : "none",
+    headerBar: sections.length
+      ? _jsx(SegmentBar, { className: "ctxmon-headerbar", segments: headerSegments })
+      : null,
     children: sections.length
       ? _jsx("div", { className: "ctxmon-rowlist", children: sections.map((section) => {
           const chars = Math.max(0, (section.end || 0) - (section.start || 0));
@@ -994,17 +1070,33 @@ function SectionsPanel(props) {
 }
 
 /** Tool schemas sent. Rows sort by client-computed schema size descending.
+ *  A full-width header bar below the panel head shows each schema size in
+ *  the orange hue family, measured against the largest schema as today.
  *  Clicking a row expands the full schema in place. */
 function ToolsPanel(props) {
   const tools = (props.detail && props.detail.tools) || [];
   const [openKey, setOpenKey] = useState(null);
   const rows = sortedTools(tools);
   const maxSize = rows.length ? rows[0].size : 0;
+  const colors = headerBarColors("tool", TOOL_BAR_HUE, rows.length,
+    TOOL_BAR_FROM, TOOL_BAR_TO);
+  const headerSegments = rows.map(function (row, index) {
+    const key = toolName(row.tool) || "(unnamed)";
+    return {
+      key: key,
+      label: key,
+      percent: sharePercent(row.size, maxSize),
+      color: colors[index],
+    };
+  });
   return _jsx(Panel, {
     className: "ctxmon-area-tools",
     icon: "wrench",
     title: "Tools sent",
     trailing: tools.length ? String(tools.length) : "none",
+    headerBar: rows.length
+      ? _jsx(SegmentBar, { className: "ctxmon-headerbar", segments: headerSegments })
+      : null,
     children: rows.length
       ? _jsx("div", { className: "ctxmon-rowlist", children: rows.map((row) => {
           const tool = row.tool;
@@ -1756,9 +1848,12 @@ export const __test = {
   fmtDuration,
   fmtStamp,
   fmtTime,
+  headerBarColors,
+  hslToHex,
   messageChars,
   messageMarker,
   qs,
+  rawSharePercent,
   resolveSession,
   roleClass,
   segmentClass,

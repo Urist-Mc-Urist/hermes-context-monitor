@@ -6,12 +6,15 @@
 // mapping, title mapping, chronological numbering, the inline attempt facts,
 // the aux chip, the usage bar helper and render, the segment hover
 // controller and segment bar, the delta chip and sparkline helpers, the
-// compaction diff helper and link row, shallow page renders, the panels, the
-// raw copy button, the summary band, status chip, and the socket accelerator.
+// compaction diff helper and link row, shallow page renders, the panel
+// header bar slot and hue families, the panels, the raw copy button, the
+// summary band, status chip, and the socket accelerator.
 //
 // Usage: node tests/js/run.mjs   (exit 0 and a final "OK <n>" on success)
 
 import assert from 'assert';
+
+import { jsx } from 'react/jsx-runtime';
 
 import plugin, { __test } from './plugin.js';
 import { host, PALETTE_AREA, ROUTES_AREA, SIDEBAR_NAV_AREA, STATUSBAR_AREAS } from '@hermes/plugin-sdk';
@@ -375,6 +378,41 @@ check('tool schema size sorts and sharePercent floors a thin slice', () => {
   assert.strictEqual(t.sharePercent(10, 0), 0);
 });
 
+check('raw share percent tiles a stacked bar without a floor', () => {
+  const t = __test;
+  assert.strictEqual(t.rawSharePercent(50, 200), 25);
+  assert.strictEqual(t.rawSharePercent(0, 100), 0);
+  assert.strictEqual(t.rawSharePercent(10, 0), 0, 'missing total draws no share');
+  assert(Math.abs(t.rawSharePercent(1, 3) - 100 / 3) < 1e-9, 'no floor on a thin slice');
+  let sum = 0;
+  for (let i = 1; i <= 4; i++) sum += t.rawSharePercent(i, 10);
+  assert(Math.abs(sum - 100) < 1e-9, 'shares tile 100');
+});
+
+check('header bar colors step one hue family', () => {
+  const t = __test;
+  const colors = t.headerBarColors('sec', 192, 7, 35, 47);
+  assert.strictEqual(colors.length, 7, 'one color per segment');
+  let previous = -1;
+  for (let i = 0; i < colors.length; i++) {
+    assert(colors[i].indexOf('var(--ctxmon-sec-' + i + ', #') === 0, 'var token pattern missing');
+    const match = colors[i].match(/#([0-9a-f]{6})\)$/);
+    assert(match, 'hex fallback missing');
+    const hex = match[1];
+    const r = parseInt(hex.slice(0, 2), 16);
+    const g = parseInt(hex.slice(2, 4), 16);
+    const b = parseInt(hex.slice(4, 6), 16);
+    const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    assert(luminance > previous, 'lightness must step up within the family');
+    previous = luminance;
+  }
+  const single = t.headerBarColors('tool', 22, 1, 41, 56);
+  assert.strictEqual(single.length, 1, 'single segment draws one step');
+  assert.strictEqual(t.hslToHex(0, 100, 50), '#ff0000');
+  assert.strictEqual(t.hslToHex(120, 100, 50), '#00ff00');
+  assert.strictEqual(t.hslToHex(240, 100, 50), '#0000ff');
+});
+
 check('tool field extraction, flat and nested', () => {
   const t = __test;
   assert.strictEqual(t.toolName({ name: 'flat', description: 'd' }), 'flat');
@@ -519,6 +557,7 @@ check('page ships its own theme-aware stylesheet', () => {
   assert(css.indexOf('.ctxmon-segtrack') >= 0, 'segment track rule missing');
   assert(css.indexOf('.ctxmon-seg-on') >= 0, 'segment outline rule missing');
   assert(css.indexOf('.ctxmon-segtip') >= 0, 'segment tooltip rule missing');
+  assert(css.indexOf('.ctxmon-headerbar') >= 0, 'header bar rule missing');
 });
 
 check('panels render titles and counts, no nested dropdowns', () => {
@@ -536,6 +575,14 @@ check('panels render titles and counts, no nested dropdowns', () => {
   assert(sections.indexOf('~25 tok') >= 0, 'section token estimate missing');
   assert(sections.indexOf('ShareBar') < 0, 'section share bar must be gone');
   assert(sections.indexOf('ctxmon-pct') < 0, 'visible percent must be gone');
+  const sectionsTree = t.SectionsPanel({ detail: detail });
+  assert(sectionsTree.props.headerBar, 'sections header bar missing');
+  assert.strictEqual(sectionsTree.props.headerBar.type, 'SegmentBar', 'header bar must be the shared segment bar');
+  assert.strictEqual(sectionsTree.props.headerBar.props.className, 'ctxmon-headerbar', 'header bar class missing');
+  assert.strictEqual(sectionsTree.props.headerBar.props.segments.length, 1, 'one segment per section');
+  assert.strictEqual(sectionsTree.props.headerBar.props.segments[0].label, 'identity', 'section label missing from the header bar');
+  assert.strictEqual(sectionsTree.props.headerBar.props.segments[0].percent, 100, 'single section fills the bar');
+  assert(sectionsTree.props.headerBar.props.segments[0].color.indexOf('var(--ctxmon-sec-0, #') === 0, 'section hue family token missing');
   const tools = JSON.stringify(t.ToolsPanel({ detail: detail }));
   assert(tools.indexOf('Tools sent') >= 0, 'tools title missing');
   assert(tools.indexOf('terminal') >= 0, 'tool name missing');
@@ -543,12 +590,71 @@ check('panels render titles and counts, no nested dropdowns', () => {
   assert(tools.indexOf('1 params') >= 0, 'parameter count missing');
   assert(tools.indexOf('ShareBar') < 0, 'tool share bar must be gone');
   assert(tools.indexOf('ctxmon-pct') < 0, 'visible percent must be gone');
+  const toolsTree = t.ToolsPanel({ detail: detail });
+  assert(toolsTree.props.headerBar, 'tools header bar missing');
+  assert.strictEqual(toolsTree.props.headerBar.type, 'SegmentBar', 'header bar must be the shared segment bar');
+  assert.strictEqual(toolsTree.props.headerBar.props.className, 'ctxmon-headerbar', 'header bar class missing');
+  assert.strictEqual(toolsTree.props.headerBar.props.segments.length, 1, 'one segment per tool');
+  assert.strictEqual(toolsTree.props.headerBar.props.segments[0].label, 'terminal', 'tool name missing from the header bar');
+  assert.strictEqual(toolsTree.props.headerBar.props.segments[0].percent, 100, 'largest schema fills the bar');
+  assert(toolsTree.props.headerBar.props.segments[0].color.indexOf('var(--ctxmon-tool-0, #') === 0, 'tool hue family token missing');
   const messages = JSON.stringify(t.MessagesPanel({ detail: detail }));
   assert(messages.indexOf('Messages') >= 0, 'messages title missing');
   assert(messages.indexOf('ctxmon-role-user') >= 0, 'role chip missing');
   const raw = JSON.stringify(t.RawPanel({ detail: detail }));
   assert(raw.indexOf('Raw capture') >= 0, 'raw title missing');
   assert(sections.indexOf('"details"') < 0, 'panels must not be dropdowns');
+});
+
+check('panel renders the header bar slot below the head', () => {
+  const t = __test;
+  const panel = t.Panel({
+    title: 'Panel',
+    headerBar: jsx(t.SegmentBar, { className: 'ctxmon-headerbar', segments: [] }),
+    children: 'body',
+  });
+  assert.strictEqual(panel.type, 'section');
+  const children = panel.props.children;
+  assert.strictEqual(children.length, 3, 'head, header bar, body');
+  assert.strictEqual(children[0].props.className, 'ctxmon-panel-head');
+  assert.strictEqual(children[1].type, 'SegmentBar', 'header bar sits below the head');
+  assert.strictEqual(children[2].props.className, 'ctxmon-panel-body');
+  const plain = t.Panel({ title: 'Panel', children: 'body' });
+  assert.strictEqual(plain.props.children[1], null, 'no header bar slot without a bar');
+});
+
+check('sections header bar tiles the prompt shares', () => {
+  const t = __test;
+  const tree = t.SectionsPanel({ detail: { sections: [
+    { label: 'identity', start: 0, end: 100, text: 'x' },
+    { label: 'memory', start: 100, end: 300, text: 'y' },
+  ] } });
+  const segments = tree.props.headerBar.props.segments;
+  assert.strictEqual(segments.length, 2, 'one segment per section');
+  assert.strictEqual(segments[0].label, 'identity', 'section label missing');
+  assert.strictEqual(segments[1].label, 'memory', 'section label missing');
+  assert(Math.abs(segments[0].percent - 100 / 3) < 1e-9, 'identity share of prompt chars');
+  assert(Math.abs(segments[1].percent - 200 / 3) < 1e-9, 'memory share of prompt chars');
+  assert(Math.abs(segments[0].percent + segments[1].percent - 100) < 1e-9, 'shares tile 100');
+  assert(segments[0].color.indexOf('var(--ctxmon-sec-0, #') === 0, 'first step token');
+  assert(segments[1].color.indexOf('var(--ctxmon-sec-1, #') === 0, 'second step token');
+  const empty = t.SectionsPanel({ detail: { sections: [] } });
+  assert.strictEqual(empty.props.headerBar, null, 'no header bar without sections');
+});
+
+check('tools header bar measures against the largest schema', () => {
+  const t = __test;
+  const big = { name: 'big', description: 'x'.repeat(100) };
+  const small = { name: 'small', description: 'y'.repeat(50) };
+  const tree = t.ToolsPanel({ detail: { tools: [small, big] } });
+  const segments = tree.props.headerBar.props.segments;
+  assert.strictEqual(segments[0].label, 'big', 'largest schema first');
+  assert.strictEqual(segments[0].percent, 100, 'largest schema fills its share');
+  assert(segments[1].percent > 0 && segments[1].percent < 100, 'smaller schema stays proportional');
+  assert.strictEqual(segments[1].label, 'small', 'tool label missing');
+  assert(segments[1].color.indexOf('var(--ctxmon-tool-1, #') === 0, 'second step token');
+  const empty = t.ToolsPanel({ detail: { tools: [] } });
+  assert.strictEqual(empty.props.headerBar, null, 'no header bar without tools');
 });
 
 check('raw panel carries the copy button only with a capture', () => {
