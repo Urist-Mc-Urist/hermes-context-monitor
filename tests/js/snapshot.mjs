@@ -22,6 +22,30 @@ const SID = '20261209_023803_4a0d97';
 const CHILD_SID = 'bg_deadbeefcafe';
 const MODEL = 'qwen4-35b-a3b';
 
+// Split a request's char budget into the frozen breakdown categories so the
+// usage bar renders a plausible mix. The prompt segment carries the whole
+// system prompt; memory folds into it on the UI side.
+function breakdownFor(chars) {
+  const system = Math.round(chars * 0.45);
+  const memory = Math.round(chars * 0.08);
+  const promptOther = Math.round(chars * 0.12);
+  const tools = Math.round(chars * 0.15);
+  const user = Math.round(chars * 0.08);
+  const assistant = Math.round(chars * 0.06);
+  const tool = Math.round(chars * 0.06);
+  const other = chars - (system + memory + promptOther + tools + user + assistant + tool);
+  return {
+    system_chars: system,
+    memory_chars: memory,
+    prompt_other_chars: promptOther,
+    tools_chars: tools,
+    user_chars: user,
+    assistant_chars: assistant,
+    tool_chars: tool,
+    other_chars: other > 0 ? other : 0,
+  };
+}
+
 function buildTurns() {
   const turns = [];
   const base = 1767955200;
@@ -30,7 +54,7 @@ function buildTurns() {
   for (let i = 1; i <= 12; i++) {
     chars += 9000 + i * 700;
     toks += 2200 + i * 260;
-    turns.push({
+    const turn = {
       api_request_id: 'r' + i,
       turn_id: 't' + Math.ceil(i / 2),
       api_call_count: i,
@@ -45,7 +69,12 @@ function buildTurns() {
       tool_count: 24,
       request_char_count: chars,
       approx_input_tokens: toks,
-    });
+      breakdown: breakdownFor(chars),
+      usage: { prompt_tokens: Math.round(chars / 4), completion_tokens: 200 + i * 12 },
+    };
+    if (i === 3) turn.aux_task = 'compression';
+    if (i === 11) turn.aux_task = 'title_generation';
+    turns.push(turn);
   }
   return turns;
 }
@@ -127,7 +156,14 @@ globalThis.__CTXMON_QUERIES = {
   'hermes-context-monitor:request:r12': { data: detail, error: null },
   ['hermes-context-monitor:compactions:' + SID]: {
     data: { session_id: SID, compactions: [
-      { id: 1, at: 1767956400, kind: 'proactive', reason: 'token_threshold', before_tokens: 90000, after_tokens: 30000, messages_removed: 12 },
+      { id: 1, at: 1767956400, kind: 'proactive', reason: 'token_threshold', before_tokens: 90000, after_tokens: 30000, messages_removed: 12,
+        before: { api_request_id: 'r6', session_id: SID, index: 6 },
+        after: { api_request_id: 'r7', session_id: CHILD_SID, index: 1 },
+        compression: { api_request_id: 'aux-3f2a', session_id: '', index: 3 } },
+      { id: 2, at: 1767956800, kind: 'summarize', reason: 'manual', before_tokens: 60000, after_tokens: 25000, messages_removed: 8,
+        before: { api_request_id: 'r8', session_id: SID, index: 8 },
+        after: null,
+        compression: null },
     ] },
     error: null,
   },
@@ -157,9 +193,12 @@ async function main() {
 
   const components = {
     AttemptsPanel: test.AttemptsPanel,
+    CompactionDetail: test.CompactionDetail,
+    CompactionLink: test.CompactionLink,
     CompactionsPanel: test.CompactionsPanel,
     Kpi: test.Kpi,
     LinkButton: test.LinkButton,
+    MessageDiffRow: test.MessageDiffRow,
     MessagesPanel: test.MessagesPanel,
     Notice: test.Notice,
     Panel: test.Panel,
@@ -169,6 +208,7 @@ async function main() {
     ShareBar: test.ShareBar,
     SummaryBand: test.SummaryBand,
     ToolsPanel: test.ToolsPanel,
+    UsageBar: test.UsageBar,
   };
 
   function esc(value) {
