@@ -3,9 +3,11 @@
 // Runs desktop/plugin.js (copied here by tests/test_desktop_js.py) against
 // stub @hermes/plugin-sdk and react packages in tests/js/node_modules.
 // Checks: registration shape, palette navigation, pure logic, session
-// mapping, title mapping, the inline attempt facts, the delta chip and
-// sparkline helpers, shallow page renders, the panels, the summary band,
-// status chip, and the socket accelerator.
+// mapping, title mapping, chronological numbering, the inline attempt facts,
+// the aux chip, the usage bar helper and render, the delta chip and
+// sparkline helpers, the compaction diff helper and link row, shallow page
+// renders, the panels, the raw copy button, the summary band, status chip,
+// and the socket accelerator.
 //
 // Usage: node tests/js/run.mjs   (exit 0 and a final "OK <n>" on success)
 
@@ -143,7 +145,7 @@ check('resolveSession match order', () => {
   assert.strictEqual(t.resolveSession(null, SID, SID), null);
 });
 
-check('attempt rows carry the facts inline', () => {
+check('attempt rows number chronologically, not by api_call_count', () => {
   const t = __test;
   const tree = t.AttemptsPanel({
     onSelect: () => {},
@@ -151,12 +153,15 @@ check('attempt rows carry the facts inline', () => {
     session: { request_count: 2, session_id: SID, last_activity: 10.0 },
     titles: {},
     turns: [
-      { api_request_id: 'r1', api_call_count: 1, status: 'ok', started_at: 10.0, model: 'm', tool_count: 3, message_count: 12, duration_ms: 1500, request_char_count: 22300, approx_input_tokens: 5600 },
-      { api_request_id: 'r2', api_call_count: 2, status: 'ok', started_at: 11.0, model: 'm', duration_ms: 800, approx_input_tokens: 8000 },
+      { api_request_id: 'r1', api_call_count: 52, status: 'ok', started_at: 10.0, model: 'm', tool_count: 3, message_count: 12, duration_ms: 1500, request_char_count: 22300, approx_input_tokens: 5600 },
+      { api_request_id: 'r2', api_call_count: 53, status: 'ok', started_at: 11.0, model: 'm', duration_ms: 800, approx_input_tokens: 8000 },
     ],
   });
   const text = JSON.stringify(tree);
-  assert(text.indexOf('#2') >= 0, 'call number missing');
+  assert(text.indexOf('#1') >= 0, 'chronological number missing');
+  assert(text.indexOf('#2') >= 0, 'chronological number missing');
+  assert(text.indexOf('#52') < 0, 'api_call_count must not render');
+  assert(text.indexOf('#53') < 0, 'api_call_count must not render');
   assert(text.indexOf('ctxmon-dot-ok') >= 0, 'status dot missing');
   assert(text.indexOf('+2.4k') >= 0, 'delta chip missing');
   assert(text.indexOf('3 tools') >= 0, 'tool count missing');
@@ -168,6 +173,27 @@ check('attempt rows carry the facts inline', () => {
   assert(text.indexOf('ctxmon-rowlist') >= 0, 'row list must scroll inside the panel');
   assert(text.indexOf('Requests sent to the model') >= 0, 'panel title missing');
   assert(text.indexOf('"sent to the model"') < 0, 'row filler must be gone');
+});
+
+check('aux chip names the aux task and tints compression', () => {
+  const t = __test;
+  assert.strictEqual(t.auxChipClass('compression'), 'ctxmon-aux ctxmon-aux-compression');
+  assert.strictEqual(t.auxChipClass('title_generation'), 'ctxmon-aux');
+  const tree = t.AttemptsPanel({
+    onSelect: () => {},
+    selectedId: null,
+    session: { session_id: SID },
+    titles: {},
+    turns: [
+      { api_request_id: 'r1', status: 'ok', started_at: 10.0, aux_task: 'compression' },
+      { api_request_id: 'r2', status: 'ok', started_at: 11.0, aux_task: 'title_generation' },
+      { api_request_id: 'r3', status: 'ok', started_at: 12.0 },
+    ],
+  });
+  const text = JSON.stringify(tree);
+  assert(text.indexOf('ctxmon-aux-compression') >= 0, 'compression chip class missing');
+  assert(text.indexOf('compression') >= 0, 'aux task name missing');
+  assert(text.indexOf('title_generation') >= 0, 'other aux task name missing');
 });
 
 check('attempt facts answer what is sent', () => {
@@ -184,6 +210,51 @@ check('attempt facts answer what is sent', () => {
   assert(singular.indexOf('1 tool') >= 0, 'singular tool label missing');
   assert(singular.indexOf('1 message') >= 0, 'singular message label missing');
   assert.deepStrictEqual(t.attemptFacts({}), []);
+});
+
+check('usage bar helper builds the frozen segments', () => {
+  const t = __test;
+  assert.strictEqual(t.usageSegments(null), null, 'null breakdown draws no bar');
+  assert.strictEqual(t.usageSegments({}), null, 'empty breakdown draws no bar');
+  const breakdown = {
+    system_chars: 20000, memory_chars: 4000, prompt_other_chars: 16000,
+    tools_chars: 4000, user_chars: 2000, assistant_chars: 4000,
+    tool_chars: 8000, other_chars: 0,
+  };
+  const segments = t.usageSegments(breakdown);
+  assert(Array.isArray(segments), 'segments must be an array');
+  assert.strictEqual(segments.length, 6, 'six frozen segments');
+  assert.strictEqual(segments[0].label, 'prompt');
+  assert.strictEqual(segments[1].label, 'tools');
+  assert.strictEqual(segments[2].label, 'user');
+  assert.strictEqual(segments[3].label, 'assistant');
+  assert.strictEqual(segments[4].label, 'tool results');
+  assert.strictEqual(segments[5].label, 'other');
+  // The prompt segment carries the whole system prompt; memory folds in.
+  assert.strictEqual(segments[0].tokens, 5000);
+  assert.strictEqual(segments[0].color, 'var(--ui-cyan, #4c7f8c)');
+  let total = 0;
+  let pctSum = 0;
+  for (let i = 0; i < segments.length; i++) {
+    total += segments[i].tokens;
+    pctSum += segments[i].percent;
+  }
+  assert.strictEqual(total, 9500, 'token total');
+  assert(Math.abs(pctSum - 100) < 0.01, 'percents must sum to 100');
+  const title = t.usageBarTitle(breakdown, { prompt_tokens: 4321 });
+  assert(title.indexOf('prompt ~5k tok') >= 0, 'prompt category missing');
+  assert(title.indexOf('memory ~1k tok') >= 0, 'memory split missing');
+  assert(title.indexOf('provider 4321 prompt tok') >= 0, 'provider tokens missing');
+  assert.strictEqual(t.usageBarTitle(null, null), '');
+});
+
+check('usage bar draws nothing without a breakdown', () => {
+  const t = __test;
+  assert.strictEqual(t.UsageBar({ breakdown: null, usage: null }), null, 'null breakdown draws no bar');
+  assert.strictEqual(t.UsageBar({ breakdown: {}, usage: null }), null, 'empty breakdown draws no bar');
+  const bar = t.UsageBar({ breakdown: { system_chars: 8000 }, usage: null });
+  assert(bar !== null, 'bar must render with a breakdown');
+  assert.strictEqual(bar.props.children.length, 6, 'six segments');
 });
 
 check('delta chip signs and skips nulls', () => {
@@ -397,6 +468,17 @@ check('panels render titles and counts, no nested dropdowns', () => {
   assert(sections.indexOf('"details"') < 0, 'panels must not be dropdowns');
 });
 
+check('raw panel carries the copy button only with a capture', () => {
+  const t = __test;
+  const withDetail = JSON.stringify(t.RawPanel({ detail: { a: 1 } }));
+  assert(withDetail.indexOf('ctxmon-copy-btn') >= 0, 'copy button missing');
+  assert(withDetail.indexOf('Copy') >= 0, 'copy button label missing');
+  assert(withDetail.indexOf('Copy the raw capture as JSON') >= 0, 'copy button title missing');
+  const noDetail = JSON.stringify(t.RawPanel({}));
+  assert(noDetail.indexOf('ctxmon-copy-btn') < 0, 'no copy button without a capture');
+  assert(noDetail.indexOf('No capture selected') >= 0, 'empty caption present');
+});
+
 check('compactions panel lists events', () => {
   const t = __test;
   const empty = JSON.stringify(t.CompactionsPanel({ compactionsQ: { data: { compactions: [] } } }));
@@ -414,6 +496,48 @@ check('compactions panel lists events', () => {
   assert(text.indexOf('30k') >= 0, 'after tokens missing');
   assert(text.indexOf('-60k') >= 0, 'saved chip missing');
   assert(text.indexOf('12 msgs') >= 0, 'removed count missing');
+});
+
+check('compaction diff helper compares by JSON content', () => {
+  const t = __test;
+  const before = [
+    { role: 'system', content: 'sys' },
+    { role: 'user', content: 'old question' },
+    { role: 'assistant', content: 'old answer' },
+  ];
+  const after = [
+    { role: 'system', content: 'sys' },
+    { role: 'user', content: '[CONTEXT COMPACTION summary body]' },
+    { role: 'user', content: '[STILL IN PROGRESS restated]' },
+  ];
+  const diff = t.compactionDiff(before, after);
+  assert.strictEqual(diff.kept.length, 2, 'kept = messages in after missing from before');
+  assert.strictEqual(diff.discarded.length, 2, 'discarded = messages in before missing from after');
+  assert.strictEqual(diff.kept[0].content, '[CONTEXT COMPACTION summary body]');
+  assert.strictEqual(diff.discarded[0].content, 'old question');
+  assert.strictEqual(t.messageMarker({ role: 'user', content: '[CONTEXT COMPACTION x]' }), 'summary');
+  assert.strictEqual(t.messageMarker({ role: 'user', content: '[STILL IN PROGRESS x]' }), 'restated');
+  assert.strictEqual(t.messageMarker({ role: 'user', content: 'plain' }), null);
+  assert.strictEqual(t.messageMarker({ role: 'user', content: 'CONTEXT COMPACTION x' }), null, 'no bracket hits zero rows');
+  assert.strictEqual(t.messageMarker({ role: 'user', content: [{ t: 1 }] }), null, 'list content never fails');
+  assert.strictEqual(t.findSummaryMessage(after).content, '[CONTEXT COMPACTION summary body]');
+  assert.strictEqual(t.findSummaryMessage(before), null, 'missing marker falls back to the diff');
+  assert.strictEqual(t.findSummaryMessage(null), null);
+  assert.deepStrictEqual(t.compactionDiff(null, undefined), { kept: [], discarded: [] });
+});
+
+check('compaction link row draws links and plain nulls', () => {
+  const t = __test;
+  const jumpCalls = [];
+  const onJump = (sid, rid) => jumpCalls.push([sid, rid]);
+  const before = JSON.stringify(t.CompactionLink({ label: 'before', link: { api_request_id: 'r10', session_id: 's1', index: 10 }, onJump }));
+  assert(before.indexOf('before #10') >= 0, 'link label missing');
+  const nullAfter = JSON.stringify(t.CompactionLink({ label: 'after', link: null, onJump }));
+  assert(nullAfter.indexOf('after: none') >= 0, 'null after must draw plain text');
+  assert(nullAfter.indexOf('button') < 0, 'null link must not be a button');
+  const tree = t.CompactionLink({ label: 'before', link: { api_request_id: 'r10', session_id: 's1', index: 10 }, onJump });
+  tree.props.onClick();
+  assert.deepStrictEqual(jumpCalls, [['s1', 'r10']], 'click must pin the session and select the request');
 });
 
 check('page defaults to the last active session when focus does not match', () => {
