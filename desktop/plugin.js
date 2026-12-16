@@ -14,13 +14,14 @@
  * top; aux chip, tools, messages, prompt size, host estimate, and model
  * below. Statuses are the three the capture writes: pending, ok, error.
  *
- * Magnitude reads as bars. Sections and tools rows carry facts only. Both
- * detail panels carry a full-width header bar below the panel head. Each bar
- * spreads one hue family around its main hue, stepping saturation and
- * lightness with the index. Each attempt row carries a stacked token usage
- * bar when its breakdown is present. Hovering a bar segment outlines it and
- * names it after a 1 s delay. Role chips tint by role. Selection draws an
- * accent border plus the hover fill.
+ * Magnitude reads as bars. Sections and tools rows carry facts only and a
+ * leading-edge ribbon in their header bar segment color. Both detail panels
+ * carry a full-width header bar below the panel head. Each bar spreads one
+ * hue family around its main hue, stepping saturation and lightness with the
+ * index. Each attempt row carries a stacked token usage bar when its
+ * breakdown is present. Hovering a bar segment outlines it and names it
+ * after a 1 s delay. Role chips tint by role. Selection draws an accent
+ * border plus the hover fill.
  *
  * Styling is self-contained. The desktop app builds Tailwind at build time
  * from its own sources, so plugin-only utility classes never compile. The
@@ -129,6 +130,7 @@ const PLUGIN_CSS = `
 .ctxmon-item { min-width: 0; }
 .ctxmon-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 0.75rem; text-align: left; cursor: pointer; min-width: 0; }
 .ctxmon-row:hover { background: var(--chrome-action-hover); }
+.ctxmon-ribbon { flex: none; width: 4px; align-self: stretch; border-radius: 2px; }
 .ctxmon-row-on { background: var(--chrome-action-hover); }
 .ctxmon-crow { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 4px 8px; border-radius: 6px; min-width: 0; font-size: 0.75rem; }
 .ctxmon-crow-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -820,6 +822,18 @@ function UsageBar(props) {
   return _jsx(SegmentBar, { className: "ctxmon-usagebar", segments: segments });
 }
 
+/** Row ribbon: a thin strip at the row's leading edge. The color is the
+ *  header bar segment color at the same index, built once per panel from one
+ *  array, so a ribbon and its segment can never diverge. The strip inherits
+ *  the step token with its hex fallback, so both themes render. */
+function RowRibbon(props) {
+  return _jsx("span", {
+    className: "ctxmon-ribbon",
+    style: { background: props.color },
+    "aria-hidden": "true",
+  });
+}
+
 // -- socket accelerator ------------------------------------------------------
 
 /** Push invalidation when the backend reports a new capture. The socket is a
@@ -1020,10 +1034,11 @@ function sectionKey(section) {
 }
 
 /** System prompt sections. Each row carries the section label, chars, and
- *  token estimate. A full-width header bar below the panel head shows each
- *  section share of the prompt in the cyan hue family. Clicking a row
- *  expands the section text in place, one item open at a time. The page
- *  remounts the panel per attempt. */
+ *  token estimate, plus a ribbon in its header bar segment color. A
+ *  full-width header bar below the panel head shows each section share of
+ *  the prompt in the cyan hue family. Clicking a row expands the section
+ *  text in place, one item open at a time. The page remounts the panel per
+ *  attempt. */
 function SectionsPanel(props) {
   const sections = (props.detail && props.detail.sections) || [];
   const [openKey, setOpenKey] = useState(null);
@@ -1052,7 +1067,7 @@ function SectionsPanel(props) {
       ? _jsx(SegmentBar, { className: "ctxmon-headerbar", segments: headerSegments })
       : null,
     children: sections.length
-      ? _jsx("div", { className: "ctxmon-rowlist", children: sections.map((section) => {
+      ? _jsx("div", { className: "ctxmon-rowlist", children: sections.map((section, index) => {
           const chars = Math.max(0, (section.end || 0) - (section.start || 0));
           const key = sectionKey(section);
           const open = key === openKey;
@@ -1062,6 +1077,7 @@ function SectionsPanel(props) {
               onClick: () => setOpenKey(open ? null : key),
               type: "button",
               children: [
+                _jsx(RowRibbon, { color: colors[index] }),
                 _jsx("span", { className: "ctxmon-label", children: section.label }),
                 _jsx("span", { className: "ctxmon-muted", children: compact(chars) + " chars" }),
                 _jsx("span", { className: "ctxmon-muted", children: "~" + compact(estTokens(chars)) + " tok" }),
@@ -1075,9 +1091,10 @@ function SectionsPanel(props) {
 }
 
 /** Tool schemas sent. Rows sort by client-computed schema size descending.
- *  A full-width header bar below the panel head shows each schema size in
- *  the orange hue family, measured against the largest schema as today.
- *  Clicking a row expands the full schema in place. */
+ *  Each row carries a ribbon in its header bar segment color. A full-width
+ *  header bar below the panel head shows each schema size in the orange hue
+ *  family, measured against the largest schema as today. Clicking a row
+ *  expands the full schema in place. */
 function ToolsPanel(props) {
   const tools = (props.detail && props.detail.tools) || [];
   const [openKey, setOpenKey] = useState(null);
@@ -1102,7 +1119,7 @@ function ToolsPanel(props) {
       ? _jsx(SegmentBar, { className: "ctxmon-headerbar", segments: headerSegments })
       : null,
     children: rows.length
-      ? _jsx("div", { className: "ctxmon-rowlist", children: rows.map((row) => {
+      ? _jsx("div", { className: "ctxmon-rowlist", children: rows.map((row, index) => {
           const tool = row.tool;
           const parameters = toolParameters(tool);
           const propertyCount = parameters && parameters.properties ? Object.keys(parameters.properties).length : 0;
@@ -1114,6 +1131,7 @@ function ToolsPanel(props) {
               onClick: () => setOpenKey(open ? null : key),
               type: "button",
               children: [
+                _jsx(RowRibbon, { color: colors[index] }),
                 _jsx("span", { className: "ctxmon-label ctxmon-mono", children: key }),
                 _jsx("span", { className: "ctxmon-muted", children: compact(toolDescription(tool).length) + " chars" }),
                 _jsx("span", { className: "ctxmon-muted", children: propertyCount + " params" }),
@@ -1819,6 +1837,8 @@ export default {
 // the pure logic and shallow components without a React runtime.
 export const __test = {
   TOOLTIP_DELAY_MS,
+  SECTION_BAR_FAMILY,
+  TOOL_BAR_FAMILY,
   AttemptsPanel,
   CompactionDetail,
   CompactionLink,
@@ -1832,13 +1852,12 @@ export const __test = {
   Panel,
   PLUGIN_CSS,
   RawPanel,
+  RowRibbon,
   SearchPanel,
-  SECTION_BAR_FAMILY,
   SectionsPanel,
   SegmentBar,
   StatusChip,
   SummaryBand,
-  TOOL_BAR_FAMILY,
   ToolsPanel,
   UsageBar,
   attemptFacts,

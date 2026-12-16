@@ -203,6 +203,7 @@ async function main() {
     Notice: test.Notice,
     Panel: test.Panel,
     RawPanel: test.RawPanel,
+    RowRibbon: test.RowRibbon,
     SearchPanel: test.SearchPanel,
     SectionsPanel: test.SectionsPanel,
     SegmentBar: test.SegmentBar,

@@ -7,8 +7,8 @@
 // the aux chip, the usage bar helper and render, the segment hover
 // controller and segment bar, the delta chip and sparkline helpers, the
 // compaction diff helper and link row, shallow page renders, the panel
-// header bar slot and hue family spread, the panels, the raw copy button,
-// the summary band, status chip, and the socket accelerator.
+// header bar slot and hue family spread, the row ribbons, the panels, the
+// raw copy button, the summary band, status chip, and the socket accelerator.
 //
 // Usage: node tests/js/run.mjs   (exit 0 and a final "OK <n>" on success)
 
@@ -585,6 +585,7 @@ check('page ships its own theme-aware stylesheet', () => {
   assert(css.indexOf('.ctxmon-seg-on') >= 0, 'segment outline rule missing');
   assert(css.indexOf('.ctxmon-segtip') >= 0, 'segment tooltip rule missing');
   assert(css.indexOf('.ctxmon-headerbar') >= 0, 'header bar rule missing');
+  assert(css.indexOf('.ctxmon-ribbon') >= 0, 'row ribbon rule missing');
 });
 
 check('panels render titles and counts, no nested dropdowns', () => {
@@ -682,6 +683,61 @@ check('tools header bar measures against the largest schema', () => {
   assert(segments[1].color.indexOf('var(--ctxmon-tool-1, #') === 0, 'second step token');
   const empty = t.ToolsPanel({ detail: { tools: [] } });
   assert.strictEqual(empty.props.headerBar, null, 'no header bar without tools');
+});
+
+/** Collect every row button of a shallow tree, in order. */
+function collectRows(node, out) {
+  if (node === null || node === undefined || node === false || node === true) return out;
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) collectRows(node[i], out);
+    return out;
+  }
+  if (typeof node !== 'object' || !node.type) return out;
+  const props = node.props || {};
+  if (node.type === 'button' && typeof props.className === 'string' &&
+      props.className.indexOf('ctxmon-row') === 0) {
+    out.push(node);
+  }
+  collectRows(props.children, out);
+  return out;
+}
+
+check('row ribbons match the header bar segment colors', () => {
+  const t = __test;
+  const detail = {
+    sections: [
+      { label: 'identity', start: 0, end: 100, text: 'x' },
+      { label: 'memory', start: 100, end: 300, text: 'y' },
+      { label: 'profile', start: 300, end: 500, text: 'z' },
+    ],
+    tools: [
+      { name: 'big', description: 'x'.repeat(100), parameters: { properties: { a: {} } } },
+      { name: 'small', description: 'y', parameters: { properties: {} } },
+    ],
+  };
+  const secTree = t.SectionsPanel({ detail: detail });
+  const secSegs = secTree.props.headerBar.props.segments;
+  const secRows = collectRows(secTree, []);
+  assert.strictEqual(secRows.length, 3, 'one ribbon per section row');
+  for (let i = 0; i < secRows.length; i++) {
+    const ribbon = secRows[i].props.children[0];
+    assert.strictEqual(ribbon.type, 'RowRibbon', 'section row ribbon missing');
+    assert.strictEqual(ribbon.props.color, secSegs[i].color, 'ribbon must equal the header bar segment color');
+  }
+  const toolTree = t.ToolsPanel({ detail: detail });
+  const toolSegs = toolTree.props.headerBar.props.segments;
+  const toolRows = collectRows(toolTree, []);
+  assert.strictEqual(toolRows.length, 2, 'one ribbon per tool row');
+  for (let i = 0; i < toolRows.length; i++) {
+    const ribbon = toolRows[i].props.children[0];
+    assert.strictEqual(ribbon.type, 'RowRibbon', 'tool row ribbon missing');
+    assert.strictEqual(ribbon.props.color, toolSegs[i].color, 'ribbon must equal the header bar segment color');
+  }
+  // The ribbon stays the first child, so the row facts keep their order.
+  assert.strictEqual(secRows[0].props.children[1].props.className, 'ctxmon-label', 'label must follow the ribbon');
+  assert.strictEqual(toolRows[0].props.children[1].props.className, 'ctxmon-label ctxmon-mono', 'tool label must follow the ribbon');
+  const empty = t.SectionsPanel({ detail: { sections: [] } });
+  assert.strictEqual(collectRows(empty, []).length, 0, 'no rows without sections');
 });
 
 check('raw panel carries the copy button only with a capture', () => {
