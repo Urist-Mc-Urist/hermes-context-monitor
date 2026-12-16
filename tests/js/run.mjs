@@ -335,6 +335,77 @@ check('segment bar wires hover on every segment', () => {
   assert.strictEqual(t.tipLeft(50), 50, 'tooltip anchor follows the segment center');
 });
 
+check('tools header bar hover names the tool and clears on leave', () => {
+  const t = __test;
+  const big = { name: 'big', description: 'x'.repeat(100) };
+  const small = { name: 'small', description: 'y'.repeat(50) };
+  const tree = t.ToolsPanel({ detail: { tools: [small, big] } });
+  assert.strictEqual(tree.props.headerBar.type, 'SegmentBar', 'the tools bar renders the shared segment bar');
+  const segments = tree.props.headerBar.props.segments;
+  assert.strictEqual(segments.length, 2, 'one segment per tool');
+  assert.strictEqual(segments[0].label, 'big', 'the tooltip label is the tool name');
+  assert.strictEqual(segments[1].label, 'small', 'the tooltip label is the tool name');
+
+  // Drive the real handlers of the rendered bar with fake global timers:
+  // enter schedules the tooltip timer at exactly 1000 ms, leave cancels it.
+  const realSet = globalThis.setTimeout;
+  const realClear = globalThis.clearTimeout;
+  let scheduled = null;
+  globalThis.setTimeout = function (fn, ms) { scheduled = { fn: fn, ms: ms }; return 11; };
+  globalThis.clearTimeout = function () { scheduled = null; };
+  try {
+    const bar = t.SegmentBar({ className: 'ctxmon-headerbar', segments: segments });
+    const track = bar.props.children[0];
+    assert.strictEqual(track.props.className, 'ctxmon-segtrack', 'header bar draws a segment track');
+    assert.strictEqual(track.props.children.length, 2, 'one span per tool segment');
+    assert.strictEqual(bar.props.children.length, 1, 'no tooltip before hover');
+    for (let i = 0; i < 2; i++) {
+      const seg = track.props.children[i];
+      assert.strictEqual(typeof seg.props.onMouseEnter, 'function', 'segment must wire mouse enter');
+      assert.strictEqual(typeof seg.props.onMouseLeave, 'function', 'segment must wire mouse leave');
+      assert.strictEqual(seg.props.className, 'ctxmon-seg', 'no outline before hover');
+    }
+    const seg0 = track.props.children[0];
+    seg0.props.onMouseEnter();
+    assert(scheduled !== null, 'enter must start the tooltip timer');
+    assert.strictEqual(scheduled.ms, 1000, 'the tooltip delay is exactly 1000 ms');
+    seg0.props.onMouseLeave();
+    assert.strictEqual(scheduled, null, 'leave must clear the pending timer');
+  } finally {
+    globalThis.setTimeout = realSet;
+    globalThis.clearTimeout = realClear;
+  }
+
+  // Drive the shared hover chain with the tools keys: after the delay the
+  // tooltip names the tool, the hovered segment carries the outline class,
+  // and leave clears the outline, the tooltip, and the pending timer.
+  const states = [];
+  let pending = null;
+  const timers = {
+    set: (fn, ms) => { pending = { fn: fn, ms: ms }; return 7; },
+    clear: () => { pending = null; },
+  };
+  const controller = t.createHoverController((state) => states.push(state), t.TOOLTIP_DELAY_MS, timers);
+  controller.enter(segments[0].key);
+  assert.strictEqual(states[states.length - 1].hoverKey, 'big', 'enter outlines the tool segment');
+  assert.strictEqual(states[states.length - 1].tipKey, null, 'no tooltip before the delay');
+  pending.fn();
+  pending = null;
+  assert.strictEqual(states[states.length - 1].tipKey, 'big', 'the tooltip names the tool after the delay');
+  let tipSeg = null;
+  for (let i = 0; i < segments.length; i++) {
+    if (segments[i].key === states[states.length - 1].tipKey) tipSeg = segments[i];
+  }
+  assert(tipSeg !== null && tipSeg.label.length > 0, 'the tooltip label is the tool name, not empty');
+  assert.strictEqual(t.segmentClass(segments[0].key, 'big'), 'ctxmon-seg ctxmon-seg-on', 'the hovered segment carries the outline class');
+  assert.strictEqual(t.segmentClass(segments[1].key, 'big'), 'ctxmon-seg', 'other segments stay plain');
+  controller.leave();
+  const last = states[states.length - 1];
+  assert.strictEqual(last.hoverKey, null, 'leave clears the outline');
+  assert.strictEqual(last.tipKey, null, 'leave clears the tooltip');
+  assert.strictEqual(pending, null, 'leave clears the pending timer');
+});
+
 check('delta chip signs and skips nulls', () => {
   const t = __test;
   assert.strictEqual(t.deltaLabel(5600, 8000), '+2.4k');
