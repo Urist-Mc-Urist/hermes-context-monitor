@@ -103,8 +103,13 @@ wrap:
 
 | Line | Content |
 |---|---|
-| top | status dot, #call, time, delta chip, status text, duration |
-| sub | tools, messages, prompt chars with token estimate, host estimate, model |
+| top | status dot, #N, time, delta chip, status text, duration |
+| sub | aux chip, tools, messages, prompt chars with token estimate, host estimate, model |
+
+The row label #N is the 1-based position in the turns list the backend returns.
+That list is sorted by started_at ASC. The api_call_count field stops rendering.
+The aux chip names aux_task on the attempt sub-line. The compression chip
+carries its own class.
 
 The delta chip is the token change against the previous attempt, compacted,
 with the sign prepended in code because compact() prints unsigned numbers:
@@ -113,18 +118,31 @@ with the sign prepended in code because compact() prints unsigned numbers:
 amber. The selected row gets a 2px accent left border plus the hover fill.
 Rows keep the wave 11 facts inline: a row reads without a click.
 
+### Usage bar
+
+One stacked bar renders per attempt row. Segment order is prompt, tools, user,
+assistant, tool results, other. Widths are estTokens shares, chars over 4. The
+prompt segment renders the whole system prompt. Memory folds into it. The hover
+title lists the per-category estimated tokens, the memory split, and the
+provider-exact prompt_tokens when usage carries it. A null breakdown draws no
+bar. The row degrades to totals.
+
 ### Sections panel
 
-Rows: label, a 64px share bar, chars, token estimate. The bar width is the
-section share of the prompt. Click expands the section text in place, one item
-open, as today.
+Rows: label, a 64px share bar, a visible percent, chars, token estimate. The
+bar width is the section share of the prompt. The bar carries the title "N% of
+system prompt chars". A visible percent label sits beside it. Bar geometry stays
+flex-none. Text and bar keep separate flex slots. Click expands the section text
+in place, one item open, as today.
 
 ### Tools panel
 
-Rows: name in mono, share bar, description chars, parameter count. The bar and
-the sort key are the client-computed JSON byte size of the schema, measured
-against the largest tool in the capture. Rows sort descending, so the fattest
-schemas sit first. Click expands the full schema JSON in place.
+Rows: name in mono, share bar, a visible label, description chars, parameter
+count. The bar and the sort key are the client-computed JSON byte size of the
+schema, measured against the largest tool in the capture. The bar carries the
+title "N% of the largest schema" plus the visible label. Bar geometry stays
+flex-none. Text and bar keep separate flex slots. Rows sort descending, so the
+fattest schemas sit first. Click expands the full schema JSON in place.
 
 ### Messages panel
 
@@ -138,9 +156,20 @@ Rows: compact stamp, kind, reason, before and after tokens, saved chip, message
 count. The saved chip is before minus after in green when both numbers exist.
 The reason takes the full width and truncates with an ellipsis.
 
+Each row carries a link row with before, after, and compression labels. A null
+after link draws as plain text. Clicking a link pins the linked session and
+selects the request. Expand shows the committed summary message text, the kept
+and discarded diff counts with expandable lists, and the compression link. One
+row opens at a time. The summary and restated-request messages match the
+bracketed heads `[CONTEXT COMPACTION` and `[STILL IN PROGRESS` with startsWith.
+A missing marker falls back to the kept and discarded diff.
+
 ### Raw capture panel
 
-Unchanged: the full record as formatted JSON, mono, scrolls in the panel.
+The full record as formatted JSON, mono, scrolls in the panel. The head carries
+a copy button. It copies the raw capture JSON. The Clipboard API is primary. A
+temporary textarea with execCommand is the fallback. The label swaps to "Copied"
+for 1.5 s, then back. A failure shows "Copy failed".
 
 ### Search
 
@@ -170,6 +199,11 @@ Colors, all with hex fallbacks for old hosts:
 | var(--ui-orange, #db704b) | tool role chip tint |
 | var(--ui-cyan, #4c7f8c) | system role chip tint |
 | var(--ui-accent) | selection border, sparkline, bar fill |
+| var(--ui-text-tertiary, #7c7c88) | usage bar other segment |
+
+Wave 13 maps the usage bar segments to these tokens. Other is the tertiary
+token. The compression aux chip takes the purple tint. The summary marker chip
+is cyan. The restated-request marker chip is blue.
 
 The app defines every semantic token with theme-switching values. Example:
 --ui-green is #1f8a65 in light and #55a583 in dark
@@ -247,6 +281,16 @@ Each audit row closes against the wave 12 build.
 | C10 | Digits tabular | font-variant-numeric rule |
 | C11 | Rows fixed height | 12 rows at 54px, 0 wrapped |
 
+## Wave 13
+
+Operator feedback round six closed five UI notes. The changes landed in
+desktop/plugin.js and the store read model. The node harness reports OK 32.
+
+| Row | Entry |
+|---|---|
+| W13 audit | five operator notes on numbering, bars, copy button, compaction detail, and usage bar drove the round |
+| W13 closure | all five notes closed in the wave 13 build |
+
 ## Constraints
 
 The syntax floor is ES2019. Optional chaining and nullish coalescing stay out
@@ -263,7 +307,6 @@ tests/js/run.mjs assertions update in the same wave as the row changes.
 | diff view | removed in wave 10, stays out |
 | tab strip | the wave 8 decision holds |
 | UI settings | memory only |
-| copy button | out of scope |
 
 ## Review log
 
