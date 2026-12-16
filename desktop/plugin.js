@@ -11,8 +11,8 @@
  *
  * The attempts panel lists every captured request as two fixed rows: a status
  * dot, chronological row number, time, delta chip, status, and duration on
- * top; tools, messages, prompt size, host estimate, and model below.
- * Statuses are the three the capture writes: pending, ok, error.
+ * top; aux chip, tools, messages, prompt size, host estimate, and model
+ * below. Statuses are the three the capture writes: pending, ok, error.
  *
  * Magnitude reads as bars. Sections and tools rows carry a share bar. Role
  * chips tint by role. Selection draws an accent border plus the hover fill.
@@ -134,6 +134,8 @@ const PLUGIN_CSS = `
 .ctxmon-role-assistant { background: var(--ui-bg-tertiary); background: color-mix(in srgb, var(--ui-purple, #9e94d5) 14%, transparent); }
 .ctxmon-role-tool { background: var(--ui-bg-tertiary); background: color-mix(in srgb, var(--ui-orange, #db704b) 14%, transparent); }
 .ctxmon-role-system { background: var(--ui-bg-tertiary); background: color-mix(in srgb, var(--ui-cyan, #4c7f8c) 14%, transparent); }
+.ctxmon-aux { flex: none; font-size: 0.6875rem; padding: 1px 6px; border-radius: 4px; color: var(--ui-text-secondary); background: var(--ui-bg-tertiary); }
+.ctxmon-aux-compression { color: var(--ui-text-primary); background: var(--ui-bg-tertiary); background: color-mix(in srgb, var(--ui-purple, #9e94d5) 24%, transparent); }
 .ctxmon-pre { white-space: pre-wrap; word-break: break-word; background: var(--ui-bg-tertiary); border-radius: 6px; padding: 8px; font-size: 0.75rem; margin: 2px 0 4px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .ctxmon-overlay { position: absolute; top: 44px; right: 16px; width: 420px; max-width: calc(100% - 32px); z-index: 20; display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--dt-border); border-radius: 8px; background: var(--ui-bg-elevated, var(--ui-bg-card)); padding: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25); }
 .ctxmon-search-form { display: flex; align-items: center; gap: 6px; }
@@ -286,6 +288,13 @@ function roleClass(role) {
     return role;
   }
   return "other";
+}
+
+/** Aux chip class. A compression request is a compaction instruction, so it
+ *  gets its own class and tint. Other aux tasks keep the neutral chip. */
+function auxChipClass(auxTask) {
+  if (auxTask === "compression") return "ctxmon-aux ctxmon-aux-compression";
+  return "ctxmon-aux";
 }
 
 /** Client-computed schema size. Captured tools carry name, description, and
@@ -616,11 +625,11 @@ function SummaryBand(props) {
 
 /** The attempts panel: every captured API request for the selected session.
  *  Each row is two fixed lines: status, chronological number, time, delta
- *  chip, status text, duration on top; tools, messages, prompt size, host
- *  estimate, and model below. The number is the 1-based position in the
- *  turns list, which the backend sorts by started_at ASC, so labels never
- *  reuse or skip across session rotation. Clicking a row selects it for the
- *  detail panels. */
+ *  chip, status text, duration on top; aux chip, tools, messages, prompt
+ *  size, host estimate, and model below. The number is the 1-based position
+ *  in the turns list, which the backend sorts by started_at ASC, so labels
+ *  never reuse or skip across session rotation. Clicking a row selects it
+ *  for the detail panels. */
 function AttemptsPanel(props) {
   const turns = props.turns || [];
   const session = props.session || {};
@@ -661,8 +670,13 @@ function AttemptsPanel(props) {
                   turn.status ? _jsx("span", { className: "ctxmon-muted ctxmon-nowrap", children: turn.status }) : null,
                   _jsx("span", { className: "ctxmon-muted ctxmon-nowrap", children: fmtDuration(turn.duration_ms) }),
                 ] }),
-                _jsx("span", { className: "ctxmon-arow-sub", children: attemptFacts(turn).map((fact) =>
-                  _jsx("span", { children: fact }, fact)),
+                _jsxs("span", { className: "ctxmon-arow-sub", children: [
+                  turn.aux_task
+                    ? _jsx("span", { className: auxChipClass(turn.aux_task), children: turn.aux_task })
+                    : null,
+                ].concat(attemptFacts(turn).map(function (fact) {
+                  return _jsx("span", { children: fact }, fact);
+                })),
                 }),
               ],
             }, turn.api_request_id);
@@ -1264,6 +1278,7 @@ export const __test = {
   SummaryBand,
   ToolsPanel,
   attemptFacts,
+  auxChipClass,
   childMap,
   compact,
   deltaLabel,
