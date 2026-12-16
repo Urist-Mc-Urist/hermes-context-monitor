@@ -78,6 +78,8 @@ const PLUGIN_CSS = `
 .ctxmon-link-danger { color: var(--ui-red, #cf2d56); }
 .ctxmon-btn { border: 1px solid var(--dt-border); background: none; color: var(--ui-text-primary); border-radius: 6px; padding: 4px 10px; font-size: 0.75rem; cursor: pointer; }
 .ctxmon-btn:hover { background: var(--chrome-action-hover); }
+.ctxmon-copy-btn { flex: none; border: 1px solid var(--dt-border); background: none; color: var(--ui-text-secondary); border-radius: 6px; padding: 2px 8px; font-size: 0.6875rem; cursor: pointer; }
+.ctxmon-copy-btn:hover { background: var(--chrome-action-hover); }
 .ctxmon-icon-btn { display: inline-flex; align-items: center; border: 1px solid var(--dt-border); background: none; color: var(--ui-text-secondary); border-radius: 6px; padding: 4px 6px; cursor: pointer; }
 .ctxmon-icon-btn:hover { background: var(--chrome-action-hover); }
 .ctxmon-muted { color: var(--ui-text-tertiary); font-size: 0.6875rem; }
@@ -421,6 +423,49 @@ function attemptFacts(turn) {
   return facts;
 }
 
+// -- clipboard -----------------------------------------------------------------
+
+/** Fallback copy through a temporary textarea and execCommand. Returns a
+ *  boolean. execCommand is deprecated, but it serves old hosts that lack the
+ *  async clipboard API. */
+function legacyCopy(text) {
+  if (typeof document === "undefined" || !document.body) return false;
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(area);
+    return Boolean(ok);
+  } catch (error) {
+    return false;
+  }
+}
+
+/** Copy text to the clipboard. navigator.clipboard.writeText runs first; a
+ *  temporary textarea with execCommand is the fallback. Resolves true on
+ *  success, false on failure. ES2019 safe: no optional chaining. */
+function copyText(text) {
+  if (typeof navigator !== "undefined" && navigator.clipboard &&
+      typeof navigator.clipboard.writeText === "function") {
+    let result;
+    try {
+      result = navigator.clipboard.writeText(text);
+    } catch (error) {
+      return Promise.resolve(legacyCopy(text));
+    }
+    return Promise.resolve(result).then(
+      () => true,
+      () => legacyCopy(text)
+    );
+  }
+  return Promise.resolve(legacyCopy(text));
+}
+
 // -- backend API -------------------------------------------------------------
 
 function apiHealth() {
@@ -591,6 +636,7 @@ function Panel(props) {
         _jsx(Codicon, { name: props.icon }),
         _jsx("span", { className: "ctxmon-panel-title", children: props.title }),
         props.trailing ? _jsx("span", { className: "ctxmon-panel-meta", children: props.trailing }) : null,
+        props.headAction || null,
       ] }),
       _jsx("div", { className: "ctxmon-panel-body", children: props.children }),
     ],
@@ -1005,15 +1051,42 @@ function CompactionsPanel(props) {
   });
 }
 
-/** The raw capture: the full stored record as JSON. Scrolls inside the panel. */
+/** The raw capture: the full stored record as JSON. Scrolls inside the panel.
+ *  The head button copies the JSON: the clipboard API runs first, a temporary
+ *  textarea with execCommand is the fallback. The button text swaps to
+ *  "Copied" for 1.5 s, then back; a failure shows "Copy failed". */
 function RawPanel(props) {
+  const [copyState, setCopyState] = useState("idle");
+  const timerRef = useRef(null);
+  const detail = props.detail;
+  const onCopy = () => {
+    if (!detail) return;
+    const text = JSON.stringify(detail, null, 2);
+    copyText(text).then((ok) => {
+      setCopyState(ok ? "copied" : "failed");
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => setCopyState("idle"), 1500);
+    });
+  };
+  const label = copyState === "copied"
+    ? "Copied"
+    : (copyState === "failed" ? "Copy failed" : "Copy");
   return _jsx(Panel, {
     className: "ctxmon-area-raw",
     icon: "code",
     title: "Raw capture",
-    trailing: props.detail ? "JSON" : "none",
-    children: props.detail
-      ? _jsx("pre", { className: "ctxmon-pre", children: JSON.stringify(props.detail, null, 2) })
+    trailing: detail ? "JSON" : "none",
+    headAction: detail
+      ? _jsx("button", {
+          className: "ctxmon-copy-btn",
+          onClick: onCopy,
+          title: "Copy the raw capture as JSON",
+          type: "button",
+          children: label,
+        })
+      : null,
+    children: detail
+      ? _jsx("pre", { className: "ctxmon-pre", children: JSON.stringify(detail, null, 2) })
       : _jsx("div", { className: "ctxmon-muted", children: "No capture selected." }),
   });
 }
@@ -1395,6 +1468,7 @@ export const __test = {
   auxChipClass,
   childMap,
   compact,
+  copyText,
   deltaLabel,
   estTokens,
   fmtDuration,
