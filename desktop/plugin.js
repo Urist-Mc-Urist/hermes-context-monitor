@@ -116,7 +116,18 @@ const PLUGIN_CSS = `
 .ctxmon-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 0.75rem; text-align: left; cursor: pointer; min-width: 0; }
 .ctxmon-row:hover { background: var(--chrome-action-hover); }
 .ctxmon-row-on { background: var(--chrome-action-hover); }
-.ctxmon-row-static { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 8px; min-width: 0; font-size: 0.75rem; }
+.ctxmon-crow { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 4px 8px; border-radius: 6px; min-width: 0; font-size: 0.75rem; }
+.ctxmon-crow-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ctxmon-clinks { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; min-width: 0; font-size: 0.6875rem; }
+.ctxmon-cdetail { border-top: 1px solid var(--dt-border); display: flex; flex-direction: column; gap: 6px; padding-top: 6px; }
+.ctxmon-cdetail-label { font-size: 0.625rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ui-text-tertiary); }
+.ctxmon-cdetail-summary { max-height: 220px; overflow-y: auto; }
+.ctxmon-cdiff { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.ctxmon-cdiff-list { display: flex; flex-direction: column; gap: 2px; width: 100%; max-height: 200px; overflow-y: auto; }
+.ctxmon-cdiff-row { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; font-size: 0.6875rem; }
+.ctxmon-marker { flex: none; font-size: 0.625rem; padding: 1px 6px; border-radius: 4px; color: var(--ui-text-primary); background: var(--ui-bg-tertiary); }
+.ctxmon-marker-summary { background: var(--ui-bg-tertiary); background: color-mix(in srgb, var(--ui-cyan, #4c7f8c) 18%, transparent); }
+.ctxmon-marker-restated { background: var(--ui-bg-tertiary); background: color-mix(in srgb, var(--ui-blue, #0053fd) 14%, transparent); }
 .ctxmon-arow { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 5px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 0.75rem; text-align: left; cursor: pointer; min-width: 0; }
 .ctxmon-arow:hover { background: var(--chrome-action-hover); }
 .ctxmon-arow-on { background: var(--chrome-action-hover); box-shadow: inset 2px 0 0 var(--ui-accent); }
@@ -1006,44 +1017,235 @@ function MessagesPanel(props) {
   });
 }
 
+// -- compaction markers and diffs ---------------------------------------------
+
+// Bracketed heads the committed compaction artifacts carry. The bracket is
+// part of the prefix; a match without it hits zero rows. Markers are version
+// tolerant: a missing marker falls back to the kept and discarded diff lists.
+// A row never fails on markers.
+const SUMMARY_MARKER = "[CONTEXT COMPACTION";
+const RESTATED_MARKER = "[STILL IN PROGRESS";
+
+/** Marker of a committed compaction artifact. "summary" for the committed
+ *  summary message, "restated" for the restated active request, null
+ *  otherwise. Only string content is matched. */
+function messageMarker(message) {
+  const content = message && message.content;
+  if (typeof content !== "string") return null;
+  if (content.startsWith(SUMMARY_MARKER)) return "summary";
+  if (content.startsWith(RESTATED_MARKER)) return "restated";
+  return null;
+}
+
+/** The first message carrying the summary marker. Null when no marker is
+ *  present, so the caller falls back to the diff lists. */
+function findSummaryMessage(messages) {
+  const rows = Array.isArray(messages) ? messages : [];
+  for (let i = 0; i < rows.length; i++) {
+    if (messageMarker(rows[i]) === "summary") return rows[i];
+  }
+  return null;
+}
+
+/** Client-side kept and discarded diff between two request records. Compares
+ *  messages by JSON content. Kept = messages in after missing from before.
+ *  Discarded = messages in before missing from after. */
+function compactionDiff(beforeMessages, afterMessages) {
+  const before = Array.isArray(beforeMessages) ? beforeMessages : [];
+  const after = Array.isArray(afterMessages) ? afterMessages : [];
+  const beforeKeys = {};
+  const afterKeys = {};
+  let i;
+  for (i = 0; i < before.length; i++) beforeKeys[JSON.stringify(before[i])] = true;
+  for (i = 0; i < after.length; i++) afterKeys[JSON.stringify(after[i])] = true;
+  const kept = [];
+  const discarded = [];
+  for (i = 0; i < after.length; i++) {
+    if (!beforeKeys[JSON.stringify(after[i])]) kept.push(after[i]);
+  }
+  for (i = 0; i < before.length; i++) {
+    if (!afterKeys[JSON.stringify(before[i])]) discarded.push(before[i]);
+  }
+  return { kept: kept, discarded: discarded };
+}
+
+/** Fetch the linked before and after request records and derive the detail:
+ *  the committed summary text when the marker is present, and the kept and
+ *  discarded diff. A missing record degrades to an empty message list, so a
+ *  null after link leaves the diff against an empty before set. */
+async function loadCompactionDetail(row) {
+  const beforeRid = row.before && row.before.api_request_id;
+  const afterRid = row.after && row.after.api_request_id;
+  const beforeRec = beforeRid ? await apiRequest(beforeRid) : null;
+  const afterRec = afterRid ? await apiRequest(afterRid) : null;
+  const beforeMessages = beforeRec && Array.isArray(beforeRec.messages) ? beforeRec.messages : [];
+  const afterMessages = afterRec && Array.isArray(afterRec.messages) ? afterRec.messages : [];
+  const diff = compactionDiff(beforeMessages, afterMessages);
+  const summaryMsg = findSummaryMessage(afterMessages);
+  return {
+    summary: summaryMsg ? messageText(summaryMsg) : null,
+    kept: diff.kept,
+    discarded: diff.discarded,
+  };
+}
+
+/** One compaction link. A null link draws as plain text; otherwise it is a
+ *  button that pins the linked session and selects the request. The label
+ *  carries the 1-based index of the request inside its own session. */
+function CompactionLink(props) {
+  const link = props.link;
+  if (!link || !link.api_request_id) {
+    return _jsx("span", {
+      className: "ctxmon-muted ctxmon-nowrap",
+      children: props.label + ": none",
+    });
+  }
+  return _jsx("button", {
+    className: "ctxmon-link",
+    onClick: () => {
+      if (typeof props.onJump === "function") props.onJump(link.session_id, link.api_request_id);
+    },
+    title: "Pin session " + (link.session_id || "unknown") + " and open request #" + link.index,
+    type: "button",
+    children: props.label + " #" + link.index,
+  });
+}
+
+/** One message row inside a kept or discarded list. Carries the marker chip
+ *  when the message is a compaction artifact, the role chip, and the char
+ *  count. Reading a row needs no click. */
+function MessageDiffRow(props) {
+  const message = props.message;
+  const marker = messageMarker(message);
+  return _jsxs("div", { className: "ctxmon-cdiff-row", children: [
+    marker
+      ? _jsx("span", { className: "ctxmon-marker ctxmon-marker-" + marker,
+          children: marker === "summary" ? "summary" : "restated request" })
+      : null,
+    _jsx("span", { className: "ctxmon-role ctxmon-role-" + roleClass(message && message.role),
+      children: (message && message.role) || "?" }),
+    _jsx("span", { className: "ctxmon-spacer" }),
+    _jsx("span", { className: "ctxmon-muted", children: compact(messageChars(message)) + " chars" }),
+  ] });
+}
+
+/** Expanded compaction detail. Fetches the linked before and after records,
+ *  then shows the committed summary text, the kept and discarded diff counts
+ *  with expandable lists, and the compression link. The summary marker is best
+ *  effort: when it is absent, only the diff lists show. */
+function CompactionDetail(props) {
+  const row = props.row;
+  const [openList, setOpenList] = useState(null);
+  const detailQ = useQuery({
+    queryKey: [...PREFIX, "compaction-detail", row.id],
+    queryFn: () => loadCompactionDetail(row),
+    enabled: Boolean(row),
+    staleTime: STALE_MS,
+    retry: 1,
+    refetchOnWindowFocus: false,
+  });
+  if (detailQ.error) {
+    return _jsx("div", {
+      className: "ctxmon-muted",
+      children: "Compaction detail failed: " + errorMessage(detailQ.error),
+    });
+  }
+  if (!detailQ.data) {
+    return _jsx("div", { className: "ctxmon-muted", children: "Loading compaction detail..." });
+  }
+  const detail = detailQ.data;
+  const keptOpen = openList === "kept";
+  const discardedOpen = openList === "discarded";
+  return _jsxs("div", { className: "ctxmon-cdetail", children: [
+    detail.summary
+      ? _jsxs("div", { children: [
+          _jsx("div", { className: "ctxmon-cdetail-label", children: "Committed summary" }),
+          _jsx("pre", { className: "ctxmon-pre ctxmon-cdetail-summary", children: detail.summary }),
+        ] })
+      : null,
+    _jsxs("div", { className: "ctxmon-cdiff", children: [
+      _jsxs("button", {
+        className: "ctxmon-link",
+        onClick: () => setOpenList(keptOpen ? null : "kept"),
+        type: "button",
+        children: "kept " + detail.kept.length + (keptOpen ? " (hide)" : " (show)"),
+      }),
+      keptOpen
+        ? _jsx("div", { className: "ctxmon-cdiff-list", children: detail.kept.map((message, index) =>
+            _jsx(MessageDiffRow, { message: message }, String(index))) })
+        : null,
+      _jsxs("button", {
+        className: "ctxmon-link",
+        onClick: () => setOpenList(discardedOpen ? null : "discarded"),
+        type: "button",
+        children: "discarded " + detail.discarded.length + (discardedOpen ? " (hide)" : " (show)"),
+      }),
+      discardedOpen
+        ? _jsx("div", { className: "ctxmon-cdiff-list", children: detail.discarded.map((message, index) =>
+            _jsx(MessageDiffRow, { message: message }, String(index))) })
+        : null,
+    ] }),
+    row.compression && row.compression.api_request_id
+      ? _jsx(CompactionLink, { label: "compression", link: row.compression, onJump: props.onJump })
+      : null,
+  ] });
+}
+
 /** Compaction events for the selected session. Each row names what was
- *  compacted and what was saved: tokens before and after, messages removed.
- *  The source is the host's post_compaction hook. The hook captures a
- *  compaction only while the plugin is loaded, so older events are not
- *  recoverable. */
+ *  compacted and what was saved, carries a link row to the before, after, and
+ *  compression requests, and expands to the committed summary and the kept and
+ *  discarded diff. One row is open at a time. The source is the host's
+ *  post_compaction hook. The hook captures a compaction only while the plugin
+ *  is loaded, so older events are not recoverable. */
 function CompactionsPanel(props) {
   const data = props.compactionsQ && props.compactionsQ.data;
   const rows = (data && data.compactions) || [];
+  const [openId, setOpenId] = useState(null);
   return _jsx(Panel, {
     className: "ctxmon-area-compactions",
     icon: "archive",
     title: "Compactions",
     trailing: rows.length ? String(rows.length) : "none",
     children: rows.length
-      ? _jsx("div", { className: "ctxmon-rowlist", children: rows.map((row) => _jsxs("div", {
-          className: "ctxmon-row-static",
-          children: [
-            _jsx("span", { className: "ctxmon-muted ctxmon-nowrap ctxmon-mono", children: fmtStamp(row.at) }),
-            _jsx("span", {
-              className: "ctxmon-label",
-              children: (row.kind || "compaction") + (row.reason ? " · " + row.reason : ""),
-            }),
-            _jsx("span", {
-              className: "ctxmon-muted ctxmon-nowrap",
-              children: typeof row.before_tokens === "number"
-                ? compact(row.before_tokens) + " → " +
-                  (typeof row.after_tokens === "number" ? compact(row.after_tokens) : "?") + " tok"
-                : "tokens unknown",
-            }),
-            typeof row.before_tokens === "number" && typeof row.after_tokens === "number"
-              ? _jsx("span", { className: "ctxmon-delta ctxmon-saved ctxmon-mono",
-                  children: compact(row.after_tokens - row.before_tokens) })
-              : null,
-            typeof row.messages_removed === "number"
-              ? _jsx("span", { className: "ctxmon-muted ctxmon-nowrap", children: row.messages_removed + " msgs" })
-              : null,
-          ],
-        }, row.id)) })
+      ? _jsx("div", { className: "ctxmon-rowlist", children: rows.map((row) => {
+          const open = openId === row.id;
+          return _jsxs("div", { className: "ctxmon-crow", children: [
+            _jsxs("div", { className: "ctxmon-crow-head", children: [
+              _jsx("span", { className: "ctxmon-muted ctxmon-nowrap ctxmon-mono", children: fmtStamp(row.at) }),
+              _jsx("span", {
+                className: "ctxmon-label",
+                children: (row.kind || "compaction") + (row.reason ? " · " + row.reason : ""),
+              }),
+              _jsx("span", {
+                className: "ctxmon-muted ctxmon-nowrap",
+                children: typeof row.before_tokens === "number"
+                  ? compact(row.before_tokens) + " → " +
+                    (typeof row.after_tokens === "number" ? compact(row.after_tokens) : "?") + " tok"
+                  : "tokens unknown",
+              }),
+              typeof row.before_tokens === "number" && typeof row.after_tokens === "number"
+                ? _jsx("span", { className: "ctxmon-delta ctxmon-saved ctxmon-mono",
+                    children: compact(row.after_tokens - row.before_tokens) })
+                : null,
+              typeof row.messages_removed === "number"
+                ? _jsx("span", { className: "ctxmon-muted ctxmon-nowrap", children: row.messages_removed + " msgs" })
+                : null,
+              _jsx("button", {
+                className: "ctxmon-link",
+                onClick: () => setOpenId(open ? null : row.id),
+                title: open ? "Hide compaction detail" : "Show compaction detail",
+                type: "button",
+                children: open ? "Hide" : "Detail",
+              }),
+            ] }),
+            _jsxs("div", { className: "ctxmon-clinks", children: [
+              _jsx(CompactionLink, { label: "before", link: row.before, onJump: props.onJump }),
+              _jsx(CompactionLink, { label: "after", link: row.after, onJump: props.onJump }),
+              _jsx(CompactionLink, { label: "compression", link: row.compression, onJump: props.onJump }),
+            ] }),
+            open ? _jsx(CompactionDetail, { onJump: props.onJump, row: row }) : null,
+          ] }, row.id);
+        }) })
       : _jsx("div", {
           className: "ctxmon-muted",
           children: "No compactions recorded for this session. The hook records compactions that happen while the plugin is loaded; older events are not recoverable.",
@@ -1175,6 +1377,7 @@ function ContextMonitorPage() {
   const toggleRef = useRef(null);
   const prevOpenRef = useRef(false);
   const lastSessionRef = useRef(null);
+  const pendingSelectRef = useRef(null);
   useCaptureSocket(queryClient);
 
   const healthQ = useQuery({
@@ -1232,7 +1435,14 @@ function ContextMonitorPage() {
   useEffect(() => {
     if (lastSessionRef.current !== sessionId) {
       lastSessionRef.current = sessionId;
-      setSelectedRid(null);
+      if (pendingSelectRef.current) {
+        // A compaction link jump parks its request here; apply it once the
+        // linked session renders instead of dropping the selection.
+        setSelectedRid(pendingSelectRef.current);
+        pendingSelectRef.current = null;
+      } else {
+        setSelectedRid(null);
+      }
     }
   }, [sessionId]);
 
@@ -1243,6 +1453,18 @@ function ContextMonitorPage() {
     }
     prevOpenRef.current = searchOpen;
   }, [searchOpen]);
+
+  /** Compaction link jump: pin the linked session and select the linked
+   *  request. A cross-session jump parks the request in pendingSelectRef;
+   *  the session-change effect applies it once the linked session renders. */
+  const onJumpToRequest = (targetSid, requestId) => {
+    if (!targetSid || targetSid === sessionId) {
+      setSelectedRid(requestId);
+      return;
+    }
+    pendingSelectRef.current = requestId;
+    setPinnedSid(targetSid);
+  };
 
   const turns = (turnsQ.data && turnsQ.data.turns) || [];
   // The newest attempt is the default selection. An explicit pick wins while
@@ -1349,7 +1571,11 @@ function ContextMonitorPage() {
       _jsx(SectionsPanel, { key: detailKey, detail: detailQ.data }),
       _jsx(ToolsPanel, { key: detailKey, detail: detailQ.data }),
       _jsx(MessagesPanel, { key: detailKey, detail: detailQ.data }),
-      _jsx(CompactionsPanel, { compactionsQ: compactionsQ }),
+      _jsx(CompactionsPanel, {
+        compactionsQ: compactionsQ,
+        key: "compactions-" + (sessionId || "none"),
+        onJump: onJumpToRequest,
+      }),
       _jsx(RawPanel, { detail: detailQ.data }),
     ] });
   } else if (sessionsQ.data) {
@@ -1448,10 +1674,13 @@ export default {
 // the pure logic and shallow components without a React runtime.
 export const __test = {
   AttemptsPanel,
+  CompactionDetail,
+  CompactionLink,
   CompactionsPanel,
   ContextMonitorPage,
   Kpi,
   LinkButton,
+  MessageDiffRow,
   MessagesPanel,
   Notice,
   Panel,
@@ -1468,13 +1697,16 @@ export const __test = {
   auxChipClass,
   childMap,
   compact,
+  compactionDiff,
   copyText,
   deltaLabel,
   estTokens,
+  findSummaryMessage,
   fmtDuration,
   fmtStamp,
   fmtTime,
   messageChars,
+  messageMarker,
   percentOf,
   qs,
   resolveSession,
