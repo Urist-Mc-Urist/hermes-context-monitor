@@ -206,7 +206,6 @@ async function main() {
     SearchPanel: test.SearchPanel,
     SectionsPanel: test.SectionsPanel,
     SegmentBar: test.SegmentBar,
-    ShareBar: test.ShareBar,
     SummaryBand: test.SummaryBand,
     ToolsPanel: test.ToolsPanel,
     UsageBar: test.UsageBar,

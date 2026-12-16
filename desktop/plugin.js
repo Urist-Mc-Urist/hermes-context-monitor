@@ -14,7 +14,7 @@
  * top; aux chip, tools, messages, prompt size, host estimate, and model
  * below. Statuses are the three the capture writes: pending, ok, error.
  *
- * Magnitude reads as bars. Sections and tools rows carry a share bar. Each
+ * Magnitude reads as bars. Sections and tools rows carry facts only. Each
  * attempt row carries a stacked token usage bar when its breakdown is
  * present. Hovering a bar segment outlines it and names it after a 1 s
  * delay. Role chips tint by role. Selection draws an accent border plus
@@ -144,9 +144,6 @@ const PLUGIN_CSS = `
 .ctxmon-num { min-width: 2.25rem; flex: none; color: var(--ui-text-secondary); font-size: 0.75rem; }
 .ctxmon-time { flex: none; color: var(--ui-text-secondary); font-size: 0.75rem; }
 .ctxmon-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ctxmon-bar { width: 64px; height: 4px; border-radius: 2px; background: var(--ui-bg-tertiary); overflow: hidden; flex: none; }
-.ctxmon-bar-fill { display: block; height: 100%; background: var(--ui-accent); opacity: 0.35; }
-.ctxmon-pct { flex: none; min-width: 2.5rem; text-align: right; font-size: 0.6875rem; color: var(--ui-text-secondary); }
 .ctxmon-usagebar { position: relative; display: block; width: 100%; flex: none; }
 .ctxmon-segtrack { display: flex; width: 100%; height: 6px; border-radius: 3px; overflow: hidden; background: var(--ui-bg-tertiary); }
 .ctxmon-seg { display: block; height: 100%; }
@@ -385,14 +382,6 @@ function sortedTools(tools) {
 function sharePercent(value, total) {
   if (!total || total <= 0) return 0;
   return Math.max(4, Math.round((value / total) * 100));
-}
-
-/** True whole-number share percent for the visible label and tooltip. Null
- *  when the total is missing. Distinct from sharePercent, which floors a thin
- *  slice at 4 so the bar stays visible. */
-function percentOf(value, total) {
-  if (!total || total <= 0) return null;
-  return Math.round((value / total) * 100);
 }
 
 /** The facts one attempt sub row shows. The panel title names the surface,
@@ -643,18 +632,6 @@ function Kpi(props) {
     _jsx("span", { className: "ctxmon-kpi-value", children: props.value }),
     props.sub ? _jsx("span", { className: "ctxmon-kpi-sub", children: props.sub }) : null,
   ] });
-}
-
-/** One share bar: a track with a fill at the share percent. The optional
- *  title carries the clarity tooltip; the visible percent label sits beside
- *  the bar in its own flex slot. */
-function ShareBar(props) {
-  return _jsx("span", { className: "ctxmon-bar", title: props.title || "", children:
-    _jsx("span", {
-      className: "ctxmon-bar-fill",
-      style: { width: props.percent + "%" },
-    }),
-  });
 }
 
 /** Hover state machine for segmented bars. Extracted so the node harness can
@@ -976,9 +953,9 @@ function sectionKey(section) {
   return (section.label || "") + ":" + (section.start || 0);
 }
 
-/** System prompt sections. Each row carries a share bar of the prompt.
- *  Clicking a row expands the section text in place, one item open at a
- *  time. The page remounts the panel per attempt. */
+/** System prompt sections. Each row carries the section label, chars, and
+ *  token estimate. Clicking a row expands the section text in place, one
+ *  item open at a time. The page remounts the panel per attempt. */
 function SectionsPanel(props) {
   const sections = (props.detail && props.detail.sections) || [];
   const [openKey, setOpenKey] = useState(null);
@@ -998,7 +975,6 @@ function SectionsPanel(props) {
           const chars = Math.max(0, (section.end || 0) - (section.start || 0));
           const key = sectionKey(section);
           const open = key === openKey;
-          const pct = percentOf(chars, totalChars);
           return _jsxs("div", { className: "ctxmon-item", children: [
             _jsxs("button", {
               className: "ctxmon-row" + (open ? " ctxmon-row-on" : ""),
@@ -1006,11 +982,6 @@ function SectionsPanel(props) {
               type: "button",
               children: [
                 _jsx("span", { className: "ctxmon-label", children: section.label }),
-                _jsx(ShareBar, {
-                  percent: sharePercent(chars, totalChars),
-                  title: pct === null ? "" : pct + "% of system prompt chars",
-                }),
-                _jsx("span", { className: "ctxmon-pct", children: pct === null ? "" : pct + "%" }),
                 _jsx("span", { className: "ctxmon-muted", children: compact(chars) + " chars" }),
                 _jsx("span", { className: "ctxmon-muted", children: "~" + compact(estTokens(chars)) + " tok" }),
               ],
@@ -1041,7 +1012,6 @@ function ToolsPanel(props) {
           const propertyCount = parameters && parameters.properties ? Object.keys(parameters.properties).length : 0;
           const key = toolName(tool) || "(unnamed)";
           const open = key === openKey;
-          const pct = percentOf(row.size, maxSize);
           return _jsxs("div", { className: "ctxmon-item", children: [
             _jsxs("button", {
               className: "ctxmon-row" + (open ? " ctxmon-row-on" : ""),
@@ -1049,11 +1019,6 @@ function ToolsPanel(props) {
               type: "button",
               children: [
                 _jsx("span", { className: "ctxmon-label ctxmon-mono", children: key }),
-                _jsx(ShareBar, {
-                  percent: sharePercent(row.size, maxSize),
-                  title: pct === null ? "" : pct + "% of the largest schema",
-                }),
-                _jsx("span", { className: "ctxmon-pct", children: pct === null ? "" : pct + "%" }),
                 _jsx("span", { className: "ctxmon-muted", children: compact(toolDescription(tool).length) + " chars" }),
                 _jsx("span", { className: "ctxmon-muted", children: propertyCount + " params" }),
               ],
@@ -1774,7 +1739,6 @@ export const __test = {
   SearchPanel,
   SectionsPanel,
   SegmentBar,
-  ShareBar,
   StatusChip,
   SummaryBand,
   ToolsPanel,
@@ -1794,7 +1758,6 @@ export const __test = {
   fmtTime,
   messageChars,
   messageMarker,
-  percentOf,
   qs,
   resolveSession,
   roleClass,

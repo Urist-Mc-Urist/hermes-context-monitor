@@ -363,7 +363,7 @@ check('status dots and role chips map the emitted values', () => {
   assert.strictEqual(t.roleClass('weird'), 'other');
 });
 
-check('tool schema size sorts and feeds the share bar', () => {
+check('tool schema size sorts and sharePercent floors a thin slice', () => {
   const t = __test;
   const big = { name: 'big', description: 'x'.repeat(100) };
   const small = { name: 'small', description: 'y' };
@@ -531,11 +531,18 @@ check('panels render titles and counts, no nested dropdowns', () => {
   const sections = JSON.stringify(t.SectionsPanel({ detail: detail }));
   assert(sections.indexOf('System prompt sections') >= 0, 'sections title missing');
   assert(sections.indexOf('1 sections') >= 0, 'sections count missing');
-  assert(sections.indexOf('"ShareBar"') >= 0, 'section share bar missing');
+  assert(sections.indexOf('identity') >= 0, 'section label missing');
+  assert(sections.indexOf('100 chars') >= 0, 'section chars missing');
+  assert(sections.indexOf('~25 tok') >= 0, 'section token estimate missing');
+  assert(sections.indexOf('ShareBar') < 0, 'section share bar must be gone');
+  assert(sections.indexOf('ctxmon-pct') < 0, 'visible percent must be gone');
   const tools = JSON.stringify(t.ToolsPanel({ detail: detail }));
   assert(tools.indexOf('Tools sent') >= 0, 'tools title missing');
   assert(tools.indexOf('terminal') >= 0, 'tool name missing');
-  assert(tools.indexOf('"ShareBar"') >= 0, 'tool share bar missing');
+  assert(tools.indexOf('1 chars') >= 0, 'description chars missing');
+  assert(tools.indexOf('1 params') >= 0, 'parameter count missing');
+  assert(tools.indexOf('ShareBar') < 0, 'tool share bar must be gone');
+  assert(tools.indexOf('ctxmon-pct') < 0, 'visible percent must be gone');
   const messages = JSON.stringify(t.MessagesPanel({ detail: detail }));
   assert(messages.indexOf('Messages') >= 0, 'messages title missing');
   assert(messages.indexOf('ctxmon-role-user') >= 0, 'role chip missing');
