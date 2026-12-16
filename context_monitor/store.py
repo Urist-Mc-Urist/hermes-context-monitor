@@ -592,9 +592,16 @@ class Store:
         return any(row[1] == column for row in rows)
 
     def list_compactions(self, session_id):
-        """Compaction events for one session, oldest first. A compaction can
-        record the session it was stored under or the session id it replaced
-        (a rotated commit moves the transcript), so both sides match."""
+        """Compaction events for one session, oldest first, with link objects.
+
+        A compaction can record the session it was stored under or the
+        session id it replaced (a rotated commit moves the transcript), so
+        both sides match. Each row carries before, after, and compression
+        links: {api_request_id, session_id, index} or null. The index is the
+        1-based position of the request inside its own session, aux rows
+        included. The link queries search both session ids plus the empty
+        session id, because live compression rows carry the empty id.
+        """
         conn = self._reader()
         try:
             rows = conn.execute(
@@ -603,9 +610,49 @@ class Store:
                 "FROM compactions WHERE session_id = ? OR old_session_id = ? "
                 "ORDER BY at ASC",
                 (session_id, session_id)).fetchall()
-            return [dict(row) for row in rows]
+            compactions = [dict(row) for row in rows]
+            for compaction in compactions:
+                self._attach_links(conn, compaction)
+            return compactions
         finally:
             conn.close()
+
+    def _attach_links(self, conn, compaction):
+        """before, after, and compression links for one compaction row."""
+        sids = []
+        for value in (compaction.get("session_id"), compaction.get("old_session_id")):
+            if value and value not in sids:
+                sids.append(value)
+        sids.append("")
+        placeholders = ", ".join("?" for _ in sids)
+        base = ("SELECT api_request_id, session_id, started_at FROM requests "
+                "WHERE session_id IN (%s)" % placeholders)
+        at = compaction["at"]
+        before = conn.execute(
+            base + " AND aux_task IS NULL AND started_at <= ? "
+            "ORDER BY started_at DESC LIMIT 1",
+            sids + [at]).fetchone()
+        after = conn.execute(
+            base + " AND aux_task IS NULL AND started_at >= ? "
+            "ORDER BY started_at ASC LIMIT 1",
+            sids + [at]).fetchone()
+        compression = conn.execute(
+            base + " AND aux_task = 'compression' AND started_at <= ? "
+            "ORDER BY started_at DESC LIMIT 1",
+            sids + [at]).fetchone()
+        compaction["before"] = self._link_row(conn, before)
+        compaction["after"] = self._link_row(conn, after)
+        compaction["compression"] = self._link_row(conn, compression)
+
+    def _link_row(self, conn, row):
+        """One link object. Null when no request matches."""
+        if row is None:
+            return None
+        count = conn.execute(
+            "SELECT COUNT(*) FROM requests WHERE session_id = ? AND started_at < ?",
+            (row[1], row[2])).fetchone()[0]
+        return {"api_request_id": row[0], "session_id": row[1],
+                "index": int(count) + 1}
 
     def search(self, query, limit=100):
         """FTS5 MATCH when active, LIKE fallback otherwise."""

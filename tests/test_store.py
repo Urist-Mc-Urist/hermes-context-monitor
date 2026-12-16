@@ -527,3 +527,66 @@ def test_list_turns_legacy_db_breakdown_null(tmp_path):
     assert turns[0]["aux_task"] is None
     assert turns[0]["usage"] is None
     assert turns[0]["breakdown"] is None
+
+
+# -- wave 13 U1: compaction links ------------------------------------------
+
+def test_compaction_links_rotation_pair(tmp_path):
+    """A rotated pair: before links into the old session, after into the new."""
+    store = make_store(tmp_path, retention_days=365)
+    base = time.time()
+    store.insert(sample_record(rid="old-1", session_id="old-sid", started_at=base))
+    store.insert(sample_record(rid="old-2", session_id="old-sid", started_at=base + 1))
+    store.insert(sample_record(rid="new-1", session_id="new-sid", started_at=base + 3))
+    store.insert(sample_record(rid="new-2", session_id="new-sid", started_at=base + 4))
+    store.insert_compaction({"session_id": "new-sid", "old_session_id": "old-sid",
+                             "kind": "summarize", "at": base + 2})
+    row = store.list_compactions("new-sid")[0]
+    assert row["before"] == {"api_request_id": "old-2", "session_id": "old-sid",
+                             "index": 2}
+    assert row["after"] == {"api_request_id": "new-1", "session_id": "new-sid",
+                            "index": 1}
+    assert row["compression"] is None
+
+
+def test_compaction_link_empty_session_compression_row(tmp_path):
+    """Live compression rows carry the empty session id. The empty id qualifies."""
+    store = make_store(tmp_path, retention_days=365)
+    base = time.time()
+    store.insert(sample_record(rid="aux-comp", session_id="",
+                               aux_task="compression", started_at=base + 1))
+    store.insert(sample_record(rid="main-1", session_id=SESSION, started_at=base))
+    store.insert_compaction({"session_id": SESSION, "old_session_id": "",
+                             "kind": "summarize", "at": base + 2})
+    row = store.list_compactions(SESSION)[0]
+    assert row["compression"] == {"api_request_id": "aux-comp", "session_id": "",
+                                  "index": 1}
+    assert row["before"]["api_request_id"] == "main-1"
+    # The aux row never matches a before link.
+    assert row["after"] is None
+
+
+def test_compaction_link_index_counts_aux_rows(tmp_path):
+    """The index counts all requests of the session, aux rows included."""
+    store = make_store(tmp_path, retention_days=365)
+    base = time.time()
+    store.insert(sample_record(rid="main-1", session_id=SESSION, started_at=base))
+    store.insert(sample_record(rid="aux-1", session_id=SESSION,
+                               aux_task="compression", started_at=base + 1))
+    store.insert(sample_record(rid="main-2", session_id=SESSION, started_at=base + 2))
+    store.insert_compaction({"session_id": SESSION, "old_session_id": "",
+                             "at": base + 3})
+    row = store.list_compactions(SESSION)[0]
+    assert row["before"]["api_request_id"] == "main-2"
+    assert row["before"]["index"] == 3
+    assert row["compression"]["api_request_id"] == "aux-1"
+
+
+def test_compaction_links_null_when_no_requests(tmp_path):
+    store = make_store(tmp_path, retention_days=365)
+    store.insert_compaction({"session_id": SESSION, "old_session_id": "",
+                             "at": time.time()})
+    row = store.list_compactions(SESSION)[0]
+    assert row["before"] is None
+    assert row["after"] is None
+    assert row["compression"] is None
