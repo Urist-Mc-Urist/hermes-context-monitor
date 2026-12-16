@@ -1,5 +1,5 @@
 /**
- * Context Monitor - desktop UI, wave 14.
+ * Context Monitor - desktop UI, wave 15.
  *
  * One page that fills the viewport: header, summary band, a grid of panels,
  * and a footer. The search overlay opens over the grid without a layout row.
@@ -15,11 +15,12 @@
  * below. Statuses are the three the capture writes: pending, ok, error.
  *
  * Magnitude reads as bars. Sections and tools rows carry facts only. Both
- * detail panels carry a full-width header bar below the panel head, one hue
- * family per panel. Each attempt row carries a stacked token usage bar when
- * its breakdown is present. Hovering a bar segment outlines it and names it
- * after a 1 s delay. Role chips tint by role. Selection draws an accent
- * border plus the hover fill.
+ * detail panels carry a full-width header bar below the panel head. Each bar
+ * spreads one hue family around its main hue, stepping saturation and
+ * lightness with the index. Each attempt row carries a stacked token usage
+ * bar when its breakdown is present. Hovering a bar segment outlines it and
+ * names it after a 1 s delay. Role chips tint by role. Selection draws an
+ * accent border plus the hover fill.
  *
  * Styling is self-contained. The desktop app builds Tailwind at build time
  * from its own sources, so plugin-only utility classes never compile. The
@@ -61,15 +62,15 @@ const TITLES_STALE_MS = 300000;
 const TITLES_LIMIT = 200;
 const TOOLTIP_DELAY_MS = 1000;
 // Panel header bar hue families. Sections take the cyan family of the usage
-// bar prompt segment, tools take the orange family of the tools segment. The
-// lightness windows hold every step at 3:1 or better against both card
-// backgrounds, measured 2026-12-16 at 52% saturation.
-const SECTION_BAR_HUE = 192;
-const SECTION_BAR_FROM = 35;
-const SECTION_BAR_TO = 47;
-const TOOL_BAR_HUE = 22;
-const TOOL_BAR_FROM = 41;
-const TOOL_BAR_TO = 56;
+// bar prompt segment, tools take the orange family of the tools segment. Each
+// family spreads hue around its main hue and steps saturation and lightness
+// with the index, so adjacent segments differ on all three channels. The
+// windows keep every step at 3:1 or better against both card backgrounds,
+// measured 2026-12-16 across the full step path at counts 1 to 12. The tools
+// family steps hue down while lightness steps up, so relative luminance stays
+// inside the band at both ends.
+const SECTION_BAR_FAMILY = { hueFrom: 176, hueTo: 208, satFrom: 42, satTo: 70, ligFrom: 32.5, ligTo: 57 };
+const TOOL_BAR_FAMILY = { hueFrom: 34, hueTo: 10, satFrom: 42, satTo: 70, ligFrom: 37.5, ligTo: 51.5 };
 
 let CTX = null;
 
@@ -429,15 +430,20 @@ function hslToHex(h, s, l) {
   return "#" + channel(r) + channel(g) + channel(b);
 }
 
-/** Hue family for one panel header bar. One hue per panel, lightness steps
- *  inside the caller window so every step holds 3:1 or better against both
- *  card backgrounds. Every step follows the var-with-fallback pattern with a
- *  hex fallback, so a host can override a step token. */
-function headerBarColors(kind, hue, count, from, to) {
+/** Hue family for one panel header bar. Hue, saturation, and lightness step
+ *  together from one end of the family window to the other, so every adjacent
+ *  pair differs on all three channels. The caller windows keep every step at
+ *  3:1 or better against both card backgrounds. Every step follows the
+ *  var-with-fallback pattern with a hex fallback, so a host can override a
+ *  step token. One segment steps the family midpoint. */
+function headerBarColors(kind, family, count) {
   const colors = [];
   for (let i = 0; i < count; i++) {
-    const light = count > 1 ? from + ((to - from) * i) / (count - 1) : (from + to) / 2;
-    colors.push("var(--ctxmon-" + kind + "-" + i + ", " + hslToHex(hue, 52, light) + ")");
+    const t = count > 1 ? i / (count - 1) : 0.5;
+    const hue = family.hueFrom + (family.hueTo - family.hueFrom) * t;
+    const sat = family.satFrom + (family.satTo - family.satFrom) * t;
+    const lig = family.ligFrom + (family.ligTo - family.ligFrom) * t;
+    colors.push("var(--ctxmon-" + kind + "-" + i + ", " + hslToHex(hue, sat, lig) + ")");
   }
   return colors;
 }
@@ -1025,8 +1031,7 @@ function SectionsPanel(props) {
   for (let i = 0; i < sections.length; i++) {
     totalChars += Math.max(0, (sections[i].end || 0) - (sections[i].start || 0));
   }
-  const colors = headerBarColors("sec", SECTION_BAR_HUE, sections.length,
-    SECTION_BAR_FROM, SECTION_BAR_TO);
+  const colors = headerBarColors("sec", SECTION_BAR_FAMILY, sections.length);
   const headerSegments = sections.map(function (section, index) {
     const chars = Math.max(0, (section.end || 0) - (section.start || 0));
     return {
@@ -1078,8 +1083,7 @@ function ToolsPanel(props) {
   const [openKey, setOpenKey] = useState(null);
   const rows = sortedTools(tools);
   const maxSize = rows.length ? rows[0].size : 0;
-  const colors = headerBarColors("tool", TOOL_BAR_HUE, rows.length,
-    TOOL_BAR_FROM, TOOL_BAR_TO);
+  const colors = headerBarColors("tool", TOOL_BAR_FAMILY, rows.length);
   const headerSegments = rows.map(function (row, index) {
     const key = toolName(row.tool) || "(unnamed)";
     return {
@@ -1829,10 +1833,12 @@ export const __test = {
   PLUGIN_CSS,
   RawPanel,
   SearchPanel,
+  SECTION_BAR_FAMILY,
   SectionsPanel,
   SegmentBar,
   StatusChip,
   SummaryBand,
+  TOOL_BAR_FAMILY,
   ToolsPanel,
   UsageBar,
   attemptFacts,

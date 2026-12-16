@@ -7,8 +7,8 @@
 // the aux chip, the usage bar helper and render, the segment hover
 // controller and segment bar, the delta chip and sparkline helpers, the
 // compaction diff helper and link row, shallow page renders, the panel
-// header bar slot and hue families, the panels, the raw copy button, the
-// summary band, status chip, and the socket accelerator.
+// header bar slot and hue family spread, the panels, the raw copy button,
+// the summary band, status chip, and the socket accelerator.
 //
 // Usage: node tests/js/run.mjs   (exit 0 and a final "OK <n>" on success)
 
@@ -389,25 +389,52 @@ check('raw share percent tiles a stacked bar without a floor', () => {
   assert(Math.abs(sum - 100) < 1e-9, 'shares tile 100');
 });
 
-check('header bar colors step one hue family', () => {
+// WCAG relative luminance and contrast helpers for the two card backgrounds.
+function wcagLum(hex) {
+  const body = hex.charAt(0) === '#' ? hex.slice(1) : hex;
+  const chan = (offset) => {
+    const v = parseInt(body.slice(offset, offset + 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * chan(0) + 0.7152 * chan(2) + 0.0722 * chan(4);
+}
+function contrastWith(hex, bg) {
+  const l1 = wcagLum(hex);
+  const l2 = wcagLum(bg);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+check('header bar colors spread one hue family and hold 3:1 contrast', () => {
   const t = __test;
-  const colors = t.headerBarColors('sec', 192, 7, 35, 47);
-  assert.strictEqual(colors.length, 7, 'one color per segment');
-  let previous = -1;
-  for (let i = 0; i < colors.length; i++) {
-    assert(colors[i].indexOf('var(--ctxmon-sec-' + i + ', #') === 0, 'var token pattern missing');
-    const match = colors[i].match(/#([0-9a-f]{6})\)$/);
-    assert(match, 'hex fallback missing');
-    const hex = match[1];
-    const r = parseInt(hex.slice(0, 2), 16);
-    const g = parseInt(hex.slice(2, 4), 16);
-    const b = parseInt(hex.slice(4, 6), 16);
-    const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    assert(luminance > previous, 'lightness must step up within the family');
-    previous = luminance;
+  const families = [['sec', t.SECTION_BAR_FAMILY], ['tool', t.TOOL_BAR_FAMILY]];
+  for (let f = 0; f < families.length; f++) {
+    const kind = families[f][0];
+    const family = families[f][1];
+    for (let count = 1; count <= 12; count++) {
+      const colors = t.headerBarColors(kind, family, count);
+      assert.deepStrictEqual(colors, t.headerBarColors(kind, family, count), 'colors must be deterministic');
+      assert.strictEqual(colors.length, count, 'one color per segment');
+      let prev = null;
+      for (let i = 0; i < count; i++) {
+        const tt = count > 1 ? i / (count - 1) : 0.5;
+        const hue = family.hueFrom + (family.hueTo - family.hueFrom) * tt;
+        const sat = family.satFrom + (family.satTo - family.satFrom) * tt;
+        const lig = family.ligFrom + (family.ligTo - family.ligFrom) * tt;
+        assert(colors[i].indexOf('var(--ctxmon-' + kind + '-' + i + ', #') === 0, 'var token pattern missing');
+        const match = colors[i].match(/#([0-9a-f]{6})\)$/);
+        assert(match, 'hex fallback missing');
+        assert.strictEqual(match[1], t.hslToHex(hue, sat, lig).slice(1), 'step must follow the family formula');
+        assert(contrastWith(match[1], '#ffffff') >= 3, 'light card contrast must hold at 3:1');
+        assert(contrastWith(match[1], '#1d1f26') >= 3, 'dark card contrast must hold at 3:1');
+        if (prev !== null) {
+          assert(Math.abs(hue - prev[0]) >= 2, 'hue steps must stay spread');
+          assert(Math.abs(sat - prev[1]) >= 2, 'saturation steps must stay spread');
+          assert(Math.abs(lig - prev[2]) >= 1, 'lightness steps must stay spread');
+        }
+        prev = [hue, sat, lig];
+      }
+    }
   }
-  const single = t.headerBarColors('tool', 22, 1, 41, 56);
-  assert.strictEqual(single.length, 1, 'single segment draws one step');
   assert.strictEqual(t.hslToHex(0, 100, 50), '#ff0000');
   assert.strictEqual(t.hslToHex(120, 100, 50), '#00ff00');
   assert.strictEqual(t.hslToHex(240, 100, 50), '#0000ff');
