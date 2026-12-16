@@ -495,3 +495,35 @@ def test_backfill_noop_without_injected_connection(tmp_path):
     finally:
         conn.close()
     assert value is None
+
+
+# -- wave 13 U1: turn row additions ----------------------------------------
+
+def test_list_turns_carries_aux_usage_breakdown(tmp_path):
+    store = make_store(tmp_path, retention_days=365)
+    base = time.time()
+    store.insert(sample_record(rid="req-1", started_at=base,
+                               usage={"prompt_tokens": 4321, "output_tokens": 120}))
+    store.insert(sample_record(rid="aux-1", started_at=base + 1,
+                               aux_task="compression"))
+    turns = store.list_turns(SESSION)
+    assert [turn["api_request_id"] for turn in turns] == ["req-1", "aux-1"]
+    assert turns[0]["aux_task"] is None
+    assert turns[0]["usage"] == {"prompt_tokens": 4321, "output_tokens": 120}
+    assert turns[0]["breakdown"]["user_chars"] == 5
+    assert turns[1]["aux_task"] == "compression"
+    # Null stays null: the aux row carries no usage merge yet.
+    assert turns[1]["usage"] is None
+
+
+def test_list_turns_legacy_db_breakdown_null(tmp_path):
+    """A pre-migration database reads breakdown null instead of failing."""
+    path = tmp_path / "legacy.db"
+    make_legacy_db(path)
+    store = Store(db_path=path)
+    turns = store.list_turns(SESSION)
+    assert len(turns) == 1
+    assert turns[0]["api_request_id"] == "legacy-1"
+    assert turns[0]["aux_task"] is None
+    assert turns[0]["usage"] is None
+    assert turns[0]["breakdown"] is None

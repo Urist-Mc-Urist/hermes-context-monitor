@@ -557,17 +557,39 @@ class Store:
             conn.close()
 
     def list_turns(self, session_id):
+        """Attempt rows for one session, oldest first.
+
+        Rows carry aux_task plus parsed usage and breakdown. Rows stored
+        before wave 13 carry breakdown null until the writer backfill lands.
+        A database without the column reads null instead of failing.
+        """
         conn = self._reader()
         try:
-            rows = conn.execute(
-                "SELECT api_request_id, turn_id, api_call_count, retry_count, status, "
+            columns = (
+                "api_request_id, turn_id, api_call_count, retry_count, status, "
                 "started_at, ended_at, duration_ms, model, finish_reason, "
-                "message_count, tool_count, request_char_count, approx_input_tokens "
-                "FROM requests WHERE session_id = ? ORDER BY started_at ASC",
+                "message_count, tool_count, request_char_count, "
+                "approx_input_tokens, aux_task, usage")
+            if self._has_column(conn, "requests", "breakdown"):
+                columns += ", breakdown"
+            rows = conn.execute(
+                "SELECT %s FROM requests WHERE session_id = ? "
+                "ORDER BY started_at ASC" % columns,
                 (session_id,)).fetchall()
-            return [dict(row) for row in rows]
+            turns = []
+            for row in rows:
+                turn = dict(row)
+                turn["usage"] = _load_json(turn.get("usage"))
+                turn["breakdown"] = _load_json(turn.get("breakdown"))
+                turns.append(turn)
+            return turns
         finally:
             conn.close()
+
+    def _has_column(self, conn, table, column):
+        """True when the table carries the column. PRAGMA reads never write."""
+        rows = conn.execute("PRAGMA table_info(%s)" % table).fetchall()
+        return any(row[1] == column for row in rows)
 
     def list_compactions(self, session_id):
         """Compaction events for one session, oldest first. A compaction can
