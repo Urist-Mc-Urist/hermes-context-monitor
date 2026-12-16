@@ -7,9 +7,10 @@
 // the aux chip, the usage bar helper and render, the segment hover
 // controller and segment bar, the delta chip and sparkline helpers, the
 // compaction diff helper and link row, the two-stage compaction summary
-// extraction, shallow page renders, the panel header bar slot and hue family
-// spread, the row ribbons, the title-free request rows, the panels, the raw
-// copy button, the summary band, status chip, and the socket accelerator.
+// extraction, shallow page renders, the panel header bar slot, the sections
+// hue family and the tools wheel palette, the row ribbons, the title-free
+// request rows, the panels, the raw copy button, the summary band, status
+// chip, and the socket accelerator.
 //
 // Usage: node tests/js/run.mjs   (exit 0 and a final "OK <n>" on success)
 
@@ -405,40 +406,82 @@ function contrastWith(hex, bg) {
   return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
 }
 
-check('header bar colors spread one hue family and hold 3:1 contrast', () => {
+check('sections header bar colors spread one hue family and hold 3:1 contrast', () => {
   const t = __test;
-  const families = [['sec', t.SECTION_BAR_FAMILY], ['tool', t.TOOL_BAR_FAMILY]];
-  for (let f = 0; f < families.length; f++) {
-    const kind = families[f][0];
-    const family = families[f][1];
-    for (let count = 1; count <= 12; count++) {
-      const colors = t.headerBarColors(kind, family, count);
-      assert.deepStrictEqual(colors, t.headerBarColors(kind, family, count), 'colors must be deterministic');
-      assert.strictEqual(colors.length, count, 'one color per segment');
-      let prev = null;
-      for (let i = 0; i < count; i++) {
-        const tt = count > 1 ? i / (count - 1) : 0.5;
-        const hue = family.hueFrom + (family.hueTo - family.hueFrom) * tt;
-        const sat = family.satFrom + (family.satTo - family.satFrom) * tt;
-        const lig = family.ligFrom + (family.ligTo - family.ligFrom) * tt;
-        assert(colors[i].indexOf('var(--ctxmon-' + kind + '-' + i + ', #') === 0, 'var token pattern missing');
-        const match = colors[i].match(/#([0-9a-f]{6})\)$/);
-        assert(match, 'hex fallback missing');
-        assert.strictEqual(match[1], t.hslToHex(hue, sat, lig).slice(1), 'step must follow the family formula');
-        assert(contrastWith(match[1], '#ffffff') >= 3, 'light card contrast must hold at 3:1');
-        assert(contrastWith(match[1], '#1d1f26') >= 3, 'dark card contrast must hold at 3:1');
-        if (prev !== null) {
-          assert(Math.abs(hue - prev[0]) >= 2, 'hue steps must stay spread');
-          assert(Math.abs(sat - prev[1]) >= 2, 'saturation steps must stay spread');
-          assert(Math.abs(lig - prev[2]) >= 1, 'lightness steps must stay spread');
-        }
-        prev = [hue, sat, lig];
+  const kind = 'sec';
+  const family = t.SECTION_BAR_FAMILY;
+  for (let count = 1; count <= 12; count++) {
+    const colors = t.headerBarColors(kind, family, count);
+    assert.deepStrictEqual(colors, t.headerBarColors(kind, family, count), 'colors must be deterministic');
+    assert.strictEqual(colors.length, count, 'one color per segment');
+    let prev = null;
+    for (let i = 0; i < count; i++) {
+      const tt = count > 1 ? i / (count - 1) : 0.5;
+      const hue = family.hueFrom + (family.hueTo - family.hueFrom) * tt;
+      const sat = family.satFrom + (family.satTo - family.satFrom) * tt;
+      const lig = family.ligFrom + (family.ligTo - family.ligFrom) * tt;
+      assert(colors[i].indexOf('var(--ctxmon-' + kind + '-' + i + ', #') === 0, 'var token pattern missing');
+      const match = colors[i].match(/#([0-9a-f]{6})\)$/);
+      assert(match, 'hex fallback missing');
+      assert.strictEqual(match[1], t.hslToHex(hue, sat, lig).slice(1), 'step must follow the family formula');
+      assert(contrastWith(match[1], '#ffffff') >= 3, 'light card contrast must hold at 3:1');
+      assert(contrastWith(match[1], '#1d1f26') >= 3, 'dark card contrast must hold at 3:1');
+      if (prev !== null) {
+        assert(Math.abs(hue - prev[0]) >= 2, 'hue steps must stay spread');
+        assert(Math.abs(sat - prev[1]) >= 2, 'saturation steps must stay spread');
+        assert(Math.abs(lig - prev[2]) >= 1, 'lightness steps must stay spread');
       }
+      prev = [hue, sat, lig];
     }
   }
   assert.strictEqual(t.hslToHex(0, 100, 50), '#ff0000');
   assert.strictEqual(t.hslToHex(120, 100, 50), '#00ff00');
   assert.strictEqual(t.hslToHex(240, 100, 50), '#0000ff');
+  assert.strictEqual(t.hslToHex(270, 100, 50), '#8000ff');
+  assert.strictEqual(t.hslToHex(300, 100, 50), '#ff00ff');
+});
+
+check('tools header bar colors spread a categorical wheel and hold 3:1 contrast', () => {
+  const t = __test;
+  const wheel = t.TOOL_BAR_WHEEL;
+  for (let count = 1; count <= 12; count++) {
+    const colors = t.wheelBarColors('tool', wheel, count);
+    assert.deepStrictEqual(colors, t.wheelBarColors('tool', wheel, count), 'colors must be deterministic');
+    assert.strictEqual(colors.length, count, 'one color per segment');
+    let prev = null;
+    for (let i = 0; i < count; i++) {
+      const tt = count > 1 ? i / (count - 1) : 0.5;
+      const hue = (wheel.hueOffset + i * 360 / count) % 360;
+      const sat = wheel.satFrom + (wheel.satTo - wheel.satFrom) * tt;
+      const lum = wheel.lumFrom + (wheel.lumTo - wheel.lumFrom) * tt;
+      const lig = t.solveLightness(hue, sat, lum);
+      assert(colors[i].indexOf('var(--ctxmon-tool-' + i + ', #') === 0, 'var token pattern missing');
+      const match = colors[i].match(/#([0-9a-f]{6})\)$/);
+      assert(match, 'hex fallback missing');
+      const hex = '#' + match[1];
+      assert.strictEqual(match[1], t.hslToHex(hue, sat, lig).slice(1), 'step must follow the wheel formula');
+      assert(contrastWith(hex, '#ffffff') >= 3, 'light card contrast must hold at 3:1');
+      assert(contrastWith(hex, '#1d1f26') >= 3, 'dark card contrast must hold at 3:1');
+      const hexLum = wcagLum(hex);
+      assert(hexLum >= 0.1414 && hexLum <= 0.30, 'relative luminance must stay in the band');
+      assert(Math.abs(hexLum - lum) <= 0.01, 'the lightness solve must land on the luminance target');
+      if (prev !== null) {
+        assert(Math.abs(hue - prev.hue) - 360 / count < 1e-6 && 360 / count - Math.abs(hue - prev.hue) < 1e-6,
+          'adjacent hues must step 360/count around the wheel');
+        const rgbDist = Math.sqrt(
+          Math.pow(parseInt(hex.slice(1, 3), 16) - parseInt(prev.hex.slice(1, 3), 16), 2) +
+          Math.pow(parseInt(hex.slice(3, 5), 16) - parseInt(prev.hex.slice(3, 5), 16), 2) +
+          Math.pow(parseInt(hex.slice(5, 7), 16) - parseInt(prev.hex.slice(5, 7), 16), 2));
+        assert(rgbDist >= 30, 'adjacent wheel steps must stay distinguishable');
+      }
+      prev = { hue: hue, hex: hex };
+    }
+  }
+  // The single segment steps the wheel midpoint at the offset hue.
+  const single = t.wheelBarColors('tool', wheel, 1);
+  assert.strictEqual(single.length, 1, 'one color for one tool');
+  const singleHex = '#' + single[0].match(/#([0-9a-f]{6})\)$/)[1];
+  assert(wcagLum(singleHex) >= 0.1414 && wcagLum(singleHex) <= 0.30, 'the single step stays in the band');
 });
 
 check('tool field extraction, flat and nested', () => {

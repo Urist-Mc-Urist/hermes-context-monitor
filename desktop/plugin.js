@@ -1,5 +1,5 @@
 /**
- * Context Monitor - desktop UI, wave 15.
+ * Context Monitor - desktop UI, wave 16.
  *
  * One page that fills the viewport: header, summary band, a grid of panels,
  * and a footer. The search overlay opens over the grid without a layout row.
@@ -16,12 +16,14 @@
  *
  * Magnitude reads as bars. Sections and tools rows carry facts only and a
  * leading-edge ribbon in their header bar segment color. Both detail panels
- * carry a full-width header bar below the panel head. Each bar spreads one
- * hue family around its main hue, stepping saturation and lightness with the
- * index. Each attempt row carries a stacked token usage bar when its
- * breakdown is present. Hovering a bar segment outlines it and names it
- * after a 1 s delay. Role chips tint by role. Selection draws an accent
- * border plus the hover fill.
+ * carry a full-width header bar below the panel head. Sections step the cyan
+ * hue family with the index. Tools spread a categorical wheel: hues step
+ * evenly around the wheel, saturation steps down the index, and each step's
+ * lightness is solved so the relative luminance holds 3:1 or better against
+ * both card backgrounds. Each attempt row carries a stacked token usage bar
+ * when its breakdown is present. Hovering a bar segment outlines it and
+ * names it after a 1 s delay. Role chips tint by role. Selection draws an
+ * accent border plus the hover fill.
  *
  * Styling is self-contained. The desktop app builds Tailwind at build time
  * from its own sources, so plugin-only utility classes never compile. The
@@ -62,16 +64,17 @@ const STALE_MS = 60000;
 const TITLES_STALE_MS = 300000;
 const TITLES_LIMIT = 200;
 const TOOLTIP_DELAY_MS = 1000;
-// Panel header bar hue families. Sections take the cyan family of the usage
-// bar prompt segment, tools take the orange family of the tools segment. Each
-// family spreads hue around its main hue and steps saturation and lightness
-// with the index, so adjacent segments differ on all three channels. The
-// windows keep every step at 3:1 or better against both card backgrounds,
-// measured 2026-12-16 across the full step path at counts 1 to 12. The tools
-// family steps hue down while lightness steps up, so relative luminance stays
-// inside the band at both ends.
+// Panel header bar palettes. Sections keep the cyan hue family of the usage
+// bar prompt segment. The operator released the single-hue constraint for
+// tools in wave 16: the tools bar spreads hues evenly around the wheel from
+// the offset, steps saturation down the index, and solves each step's
+// lightness so the relative luminance lands on a target that steps up the
+// index. Both windows keep every step at 3:1 or better against both card
+// backgrounds (#ffffff and #1d1f26), measured 2026-12-16 across the full
+// step path at counts 1 to 12. Both palettes are deterministic: the same
+// inputs produce the same colors.
 const SECTION_BAR_FAMILY = { hueFrom: 176, hueTo: 208, satFrom: 42, satTo: 70, ligFrom: 32.5, ligTo: 57 };
-const TOOL_BAR_FAMILY = { hueFrom: 34, hueTo: 10, satFrom: 42, satTo: 70, ligFrom: 37.5, ligTo: 51.5 };
+const TOOL_BAR_WHEEL = { hueOffset: 20, satFrom: 70, satTo: 45, lumFrom: 0.16, lumTo: 0.28 };
 
 let CTX = null;
 
@@ -407,9 +410,9 @@ function rawSharePercent(value, total) {
   return (value / total) * 100;
 }
 
-/** Convert one HSL color to hex, standard sRGB conversion. Feeds the header
- *  bar hue families. */
-function hslToHex(h, s, l) {
+/** Convert one HSL color to float sRGB channels in 0..1. Feeds hslToHex and
+ *  the tools wheel luminance solve. */
+function hslToRgb(h, s, l) {
   const sat = s / 100;
   const lig = l / 100;
   const c = (1 - Math.abs(2 * lig - 1)) * sat;
@@ -425,19 +428,51 @@ function hslToHex(h, s, l) {
   else if (hp < 5) { r = x; b = c; }
   else { r = c; b = x; }
   const m = lig - c / 2;
-  function channel(value) {
-    const hex = Math.round((value + m) * 255).toString(16);
-    return hex.length === 1 ? "0" + hex : hex;
-  }
-  return "#" + channel(r) + channel(g) + channel(b);
+  return [r + m, g + m, b + m];
 }
 
-/** Hue family for one panel header bar. Hue, saturation, and lightness step
+/** Convert one HSL color to hex, standard sRGB conversion. Feeds the header
+ *  bar palettes. */
+function hslToHex(h, s, l) {
+  const rgb = hslToRgb(h, s, l);
+  function channel(value) {
+    const hex = Math.round(value * 255).toString(16);
+    return hex.length === 1 ? "0" + hex : hex;
+  }
+  return "#" + channel(rgb[0]) + channel(rgb[1]) + channel(rgb[2]);
+}
+
+/** WCAG sRGB linear channel value for the relative luminance. */
+function srgbLinear(value) {
+  return value <= 0.03928 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
+}
+
+/** WCAG relative luminance of one float sRGB triple. */
+function rgbLuminance(rgb) {
+  return 0.2126 * srgbLinear(rgb[0]) + 0.7152 * srgbLinear(rgb[1]) + 0.0722 * srgbLinear(rgb[2]);
+}
+
+/** Lightness in 0..100 that lands the HSL color on the target relative
+ *  luminance. Luminance rises monotonically with lightness at fixed hue and
+ *  saturation, so bisection converges. Deterministic: same inputs, same
+ *  lightness. */
+function solveLightness(h, s, targetLuminance) {
+  let lo = 0;
+  let hi = 100;
+  for (let i = 0; i < 48; i++) {
+    const mid = (lo + hi) / 2;
+    if (rgbLuminance(hslToRgb(h, s, mid)) < targetLuminance) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+/** Hue family for the sections header bar. Hue, saturation, and lightness step
  *  together from one end of the family window to the other, so every adjacent
- *  pair differs on all three channels. The caller windows keep every step at
+ *  pair differs on all three channels. The caller's window keeps every step at
  *  3:1 or better against both card backgrounds. Every step follows the
- *  var-with-fallback pattern with a hex fallback, so a host can override a
- *  step token. One segment steps the family midpoint. */
+ *  var-with-fallback pattern with a hex fallback, so the host can override
+ *  step tokens. A single segment steps to the midpoint of the family. */
 function headerBarColors(kind, family, count) {
   const colors = [];
   for (let i = 0; i < count; i++) {
@@ -445,6 +480,26 @@ function headerBarColors(kind, family, count) {
     const hue = family.hueFrom + (family.hueTo - family.hueFrom) * t;
     const sat = family.satFrom + (family.satTo - family.satFrom) * t;
     const lig = family.ligFrom + (family.ligTo - family.ligFrom) * t;
+    colors.push("var(--ctxmon-" + kind + "-" + i + ", " + hslToHex(hue, sat, lig) + ")");
+  }
+  return colors;
+}
+
+/** Categorical palette for the tools header bar. Hues step evenly around the
+ *  wheel from the offset, so adjacent segments sit 360/count degrees apart.
+ *  Saturation steps down the index, and the lightness solve lands every step
+ *  on a luminance target that steps up the index inside the band that holds
+ *  3:1 or better against both card backgrounds. Every step follows the
+ *  var-with-fallback pattern with a hex fallback. One segment steps the wheel
+ *  midpoint. Deterministic: the same count produces the same colors. */
+function wheelBarColors(kind, wheel, count) {
+  const colors = [];
+  for (let i = 0; i < count; i++) {
+    const t = count > 1 ? i / (count - 1) : 0.5;
+    const hue = (wheel.hueOffset + i * 360 / count) % 360;
+    const sat = wheel.satFrom + (wheel.satTo - wheel.satFrom) * t;
+    const lum = wheel.lumFrom + (wheel.lumTo - wheel.lumFrom) * t;
+    const lig = solveLightness(hue, sat, lum);
     colors.push("var(--ctxmon-" + kind + "-" + i + ", " + hslToHex(hue, sat, lig) + ")");
   }
   return colors;
@@ -1090,15 +1145,15 @@ function SectionsPanel(props) {
 
 /** Tool schemas sent. Rows sort by client-computed schema size descending.
  *  Each row carries a ribbon in its header bar segment color. A full-width
- *  header bar below the panel head shows each schema size in the orange hue
- *  family, measured against the largest schema as today. Clicking a row
- *  expands the full schema in place. */
+ *  header bar below the panel head shows each schema size in the
+ *  categorical wheel palette, measured against the largest schema as today.
+ *  Clicking a row expands the full schema in place. */
 function ToolsPanel(props) {
   const tools = (props.detail && props.detail.tools) || [];
   const [openKey, setOpenKey] = useState(null);
   const rows = sortedTools(tools);
   const maxSize = rows.length ? rows[0].size : 0;
-  const colors = headerBarColors("tool", TOOL_BAR_FAMILY, rows.length);
+  const colors = wheelBarColors("tool", TOOL_BAR_WHEEL, rows.length);
   const headerSegments = rows.map(function (row, index) {
     const key = toolName(row.tool) || "(unnamed)";
     return {
@@ -1905,7 +1960,7 @@ export default {
 export const __test = {
   TOOLTIP_DELAY_MS,
   SECTION_BAR_FAMILY,
-  TOOL_BAR_FAMILY,
+  TOOL_BAR_WHEEL,
   SUMMARY_MARKER,
   SUMMARY_END_MARKER,
   STRUCTURAL_HEADS,
@@ -1948,11 +2003,13 @@ export const __test = {
   fmtTime,
   headerBarColors,
   hslToHex,
+  hslToRgb,
   messageChars,
   messageMarker,
   qs,
   rawSharePercent,
   resolveSession,
+  rgbLuminance,
   roleClass,
   segmentClass,
   sessionIdShape,
@@ -1960,6 +2017,8 @@ export const __test = {
   sharePercent,
   sortedTools,
   sparkData,
+  solveLightness,
+  srgbLinear,
   statusDotClass,
   tipLeft,
   titleFor,
@@ -1970,4 +2029,5 @@ export const __test = {
   toolSizeBytes,
   usagePercent,
   usageSegments,
+  wheelBarColors,
 };
