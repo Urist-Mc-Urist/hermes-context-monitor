@@ -4,10 +4,10 @@
 // stub @hermes/plugin-sdk and react packages in tests/js/node_modules.
 // Checks: registration shape, palette navigation, pure logic, session
 // mapping, title mapping, chronological numbering, the inline attempt facts,
-// the aux chip, the usage bar helper and render, the delta chip and
-// sparkline helpers, the compaction diff helper and link row, shallow page
-// renders, the panels, the raw copy button, the summary band, status chip,
-// and the socket accelerator.
+// the aux chip, the usage bar helper and render, the segment hover
+// controller and segment bar, the delta chip and sparkline helpers, the
+// compaction diff helper and link row, shallow page renders, the panels, the
+// raw copy button, the summary band, status chip, and the socket accelerator.
 //
 // Usage: node tests/js/run.mjs   (exit 0 and a final "OK <n>" on success)
 
@@ -241,11 +241,7 @@ check('usage bar helper builds the frozen segments', () => {
   }
   assert.strictEqual(total, 9500, 'token total');
   assert(Math.abs(pctSum - 100) < 0.01, 'percents must sum to 100');
-  const title = t.usageBarTitle(breakdown, { prompt_tokens: 4321 });
-  assert(title.indexOf('prompt ~5k tok') >= 0, 'prompt category missing');
-  assert(title.indexOf('memory ~1k tok') >= 0, 'memory split missing');
-  assert(title.indexOf('provider 4321 prompt tok') >= 0, 'provider tokens missing');
-  assert.strictEqual(t.usageBarTitle(null, null), '');
+  assert.strictEqual(t.TOOLTIP_DELAY_MS, 1000, 'tooltip delay constant');
 });
 
 check('usage bar draws nothing without a breakdown', () => {
@@ -254,7 +250,84 @@ check('usage bar draws nothing without a breakdown', () => {
   assert.strictEqual(t.UsageBar({ breakdown: {}, usage: null }), null, 'empty breakdown draws no bar');
   const bar = t.UsageBar({ breakdown: { system_chars: 8000 }, usage: null });
   assert(bar !== null, 'bar must render with a breakdown');
-  assert.strictEqual(bar.props.children.length, 6, 'six segments');
+  assert.strictEqual(bar.type, 'SegmentBar', 'usage bar renders the shared segment bar');
+  assert.strictEqual(bar.props.className, 'ctxmon-usagebar', 'usage bar class missing');
+  assert.strictEqual(bar.props.segments.length, 6, 'six segments');
+  assert.strictEqual(bar.props.title, undefined, 'whole-bar title must be gone');
+});
+
+check('segment hover controller delays the tooltip by exactly 1000 ms', () => {
+  const t = __test;
+  const states = [];
+  let pending = null;
+  const timers = {
+    set: (fn, ms) => { pending = { fn, ms }; return 7; },
+    clear: () => { pending = null; },
+  };
+  const controller = t.createHoverController((state) => states.push(state), t.TOOLTIP_DELAY_MS, timers);
+  controller.enter('prompt');
+  assert(pending !== null, 'hover must start a timer');
+  assert.strictEqual(pending.ms, 1000, 'tooltip delay is exactly 1000 ms');
+  assert.strictEqual(states[states.length - 1].hoverKey, 'prompt', 'hover outlines the entered segment');
+  assert.strictEqual(states[states.length - 1].tipKey, null, 'no tooltip before the delay');
+  pending.fn();
+  pending = null;
+  assert.strictEqual(states[states.length - 1].tipKey, 'prompt', 'tooltip names the segment after the delay');
+  controller.leave();
+  assert.strictEqual(states[states.length - 1].hoverKey, null, 'leave clears the outline');
+  assert.strictEqual(states[states.length - 1].tipKey, null, 'leave clears the tooltip');
+  assert.strictEqual(pending, null, 'leave clears the pending timer');
+  controller.enter('tools');
+  controller.leave();
+  assert.strictEqual(pending, null, 'leave inside the delay cancels the timer');
+  assert.strictEqual(states[states.length - 1].tipKey, null, 'no tooltip when the pointer leaves within 1 s');
+});
+
+check('segment hover controller restarts the timer on re-enter', () => {
+  const t = __test;
+  const states = [];
+  let pending = null;
+  const timers = {
+    set: (fn, ms) => { pending = { fn, ms }; return 7; },
+    clear: () => { pending = null; },
+  };
+  const controller = t.createHoverController((state) => states.push(state), t.TOOLTIP_DELAY_MS, timers);
+  controller.enter('a');
+  controller.enter('b');
+  assert.strictEqual(states[states.length - 1].hoverKey, 'b', 're-enter outlines the new segment');
+  pending.fn();
+  pending = null;
+  assert.strictEqual(states[states.length - 1].tipKey, 'b', 'the restarted timer names the new segment');
+});
+
+check('segment bar wires hover on every segment', () => {
+  const t = __test;
+  const bar = t.SegmentBar({
+    className: 'ctxmon-usagebar',
+    segments: [
+      { key: 'a', label: 'alpha', percent: 60, color: '#101010' },
+      { key: 'b', label: 'beta', percent: 40, color: '#202020' },
+    ],
+  });
+  assert.strictEqual(bar.type, 'span');
+  assert.strictEqual(bar.props.className, 'ctxmon-usagebar');
+  const track = bar.props.children[0];
+  assert.strictEqual(track.type, 'span');
+  assert.strictEqual(track.props.className, 'ctxmon-segtrack');
+  assert.strictEqual(track.props.children.length, 2, 'one span per segment');
+  for (let i = 0; i < 2; i++) {
+    const seg = track.props.children[i];
+    assert.strictEqual(typeof seg.props.onMouseEnter, 'function', 'segment must wire mouse enter');
+    assert.strictEqual(typeof seg.props.onMouseLeave, 'function', 'segment must wire mouse leave');
+    assert.strictEqual(seg.props.className, 'ctxmon-seg', 'no outline before hover');
+  }
+  assert.strictEqual(bar.props.children.length, 1, 'no tooltip before hover');
+  assert.strictEqual(t.segmentClass('a', 'a'), 'ctxmon-seg ctxmon-seg-on');
+  assert.strictEqual(t.segmentClass('a', null), 'ctxmon-seg');
+  assert.strictEqual(t.segmentClass('a', 'b'), 'ctxmon-seg');
+  assert.strictEqual(t.tipLeft(2), 8, 'tooltip anchor clamps at the left end');
+  assert.strictEqual(t.tipLeft(98), 92, 'tooltip anchor clamps at the right end');
+  assert.strictEqual(t.tipLeft(50), 50, 'tooltip anchor follows the segment center');
 });
 
 check('delta chip signs and skips nulls', () => {
@@ -443,6 +516,9 @@ check('page ships its own theme-aware stylesheet', () => {
   assert(css.indexOf('ctxmon-dot-ok') >= 0, 'status dot token missing');
   assert(css.indexOf('ctxmon-overlay') >= 0, 'search overlay missing');
   assert(css.indexOf('var(--ui-green, #1f8a65)') >= 0, 'semantic hex fallback missing');
+  assert(css.indexOf('.ctxmon-segtrack') >= 0, 'segment track rule missing');
+  assert(css.indexOf('.ctxmon-seg-on') >= 0, 'segment outline rule missing');
+  assert(css.indexOf('.ctxmon-segtip') >= 0, 'segment tooltip rule missing');
 });
 
 check('panels render titles and counts, no nested dropdowns', () => {

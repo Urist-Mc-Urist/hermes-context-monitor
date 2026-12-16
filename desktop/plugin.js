@@ -1,5 +1,5 @@
 /**
- * Context Monitor - desktop UI, wave 12.
+ * Context Monitor - desktop UI, wave 14.
  *
  * One page that fills the viewport: header, summary band, a grid of panels,
  * and a footer. The search overlay opens over the grid without a layout row.
@@ -16,7 +16,8 @@
  *
  * Magnitude reads as bars. Sections and tools rows carry a share bar. Each
  * attempt row carries a stacked token usage bar when its breakdown is
- * present. Role chips tint by role. Selection draws an accent border plus
+ * present. Hovering a bar segment outlines it and names it after a 1 s
+ * delay. Role chips tint by role. Selection draws an accent border plus
  * the hover fill.
  *
  * Styling is self-contained. The desktop app builds Tailwind at build time
@@ -57,6 +58,7 @@ const REST_TIMEOUT_MS = 10000;
 const STALE_MS = 60000;
 const TITLES_STALE_MS = 300000;
 const TITLES_LIMIT = 200;
+const TOOLTIP_DELAY_MS = 1000;
 
 let CTX = null;
 
@@ -145,8 +147,11 @@ const PLUGIN_CSS = `
 .ctxmon-bar { width: 64px; height: 4px; border-radius: 2px; background: var(--ui-bg-tertiary); overflow: hidden; flex: none; }
 .ctxmon-bar-fill { display: block; height: 100%; background: var(--ui-accent); opacity: 0.35; }
 .ctxmon-pct { flex: none; min-width: 2.5rem; text-align: right; font-size: 0.6875rem; color: var(--ui-text-secondary); }
-.ctxmon-usagebar { display: flex; width: 100%; height: 6px; border-radius: 3px; overflow: hidden; background: var(--ui-bg-tertiary); flex: none; }
-.ctxmon-usagebar-seg { display: block; height: 100%; }
+.ctxmon-usagebar { position: relative; display: block; width: 100%; flex: none; }
+.ctxmon-segtrack { display: flex; width: 100%; height: 6px; border-radius: 3px; overflow: hidden; background: var(--ui-bg-tertiary); }
+.ctxmon-seg { display: block; height: 100%; }
+.ctxmon-seg-on { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
+.ctxmon-segtip { position: absolute; top: calc(100% + 4px); transform: translateX(-50%); border: 1px solid var(--dt-border); border-radius: 4px; background: var(--ui-bg-elevated, var(--ui-bg-card)); color: var(--ui-text-primary); font-size: 0.6875rem; padding: 2px 6px; white-space: nowrap; pointer-events: none; z-index: 30; }
 .ctxmon-role { flex: none; font-size: 0.6875rem; padding: 1px 6px; border-radius: 4px; color: var(--ui-text-primary); background: var(--ui-bg-tertiary); }
 .ctxmon-role-user { background: var(--ui-bg-tertiary); background: color-mix(in srgb, var(--ui-blue, #0053fd) 14%, transparent); }
 .ctxmon-role-assistant { background: var(--ui-bg-tertiary); background: color-mix(in srgb, var(--ui-purple, #9e94d5) 14%, transparent); }
@@ -231,29 +236,6 @@ function usageSegments(breakdown) {
     segments[i].percent = (segments[i].tokens / totalTokens) * 100;
   }
   return segments;
-}
-
-/** Hover title for the usage bar. Lists per-category estimated tokens and the
- *  memory split of the prompt, then the provider-exact prompt_tokens when the
- *  usage carries it. Empty string when there is nothing to show. */
-function usageBarTitle(breakdown, usage) {
-  if (!breakdown || typeof breakdown !== "object") return "";
-  const systemChars = bdNum(breakdown.system_chars);
-  const memoryChars = bdNum(breakdown.memory_chars);
-  const promptOther = bdNum(breakdown.prompt_other_chars);
-  const promptChars = systemChars > 0 ? systemChars : promptOther + memoryChars;
-  const parts = [];
-  parts.push("prompt ~" + compact(estTokens(promptChars)) + " tok");
-  parts.push("memory ~" + compact(estTokens(memoryChars)) + " tok");
-  parts.push("tools ~" + compact(estTokens(bdNum(breakdown.tools_chars))) + " tok");
-  parts.push("user ~" + compact(estTokens(bdNum(breakdown.user_chars))) + " tok");
-  parts.push("assistant ~" + compact(estTokens(bdNum(breakdown.assistant_chars))) + " tok");
-  parts.push("tool results ~" + compact(estTokens(bdNum(breakdown.tool_chars))) + " tok");
-  parts.push("other ~" + compact(estTokens(bdNum(breakdown.other_chars))) + " tok");
-  const promptTokens = usage && typeof usage.prompt_tokens === "number" && isFinite(usage.prompt_tokens)
-    ? usage.prompt_tokens : null;
-  if (promptTokens !== null) parts.push("provider " + promptTokens + " prompt tok");
-  return parts.join(" · ");
 }
 
 function fmtAt(epochSeconds) {
@@ -675,22 +657,124 @@ function ShareBar(props) {
   });
 }
 
+/** Hover state machine for segmented bars. Extracted so the node harness can
+ *  drive the timing without a React runtime. publish receives the current
+ *  { hoverKey, tipKey } after every transition. enter(key) outlines that
+ *  segment and starts the tooltip timer. leave() clears the outline, the
+ *  tooltip, and the pending timer. The timers argument overrides the global
+ *  timer functions. */
+function createHoverController(publish, delayMs, timers) {
+  const schedule = (timers && timers.set) || setTimeout;
+  const cancel = (timers && timers.clear) || clearTimeout;
+  let hoverKey = null;
+  let tipKey = null;
+  let timer = null;
+  function publishState() {
+    publish({ hoverKey: hoverKey, tipKey: tipKey });
+  }
+  return {
+    enter: function (key) {
+      hoverKey = key;
+      if (timer !== null) cancel(timer);
+      timer = schedule(function () {
+        timer = null;
+        tipKey = key;
+        publishState();
+      }, delayMs);
+      publishState();
+    },
+    leave: function () {
+      if (timer !== null) {
+        cancel(timer);
+        timer = null;
+      }
+      hoverKey = null;
+      tipKey = null;
+      publishState();
+    },
+    dispose: function () {
+      if (timer !== null) {
+        cancel(timer);
+        timer = null;
+      }
+    },
+  };
+}
+
+/** React wrapper for the hover controller: one state mirror for render and
+ *  pending timer cleanup on unmount. */
+function useSegmentHover() {
+  const [state, setState] = useState({ hoverKey: null, tipKey: null });
+  const ref = useRef(null);
+  if (ref.current === null) {
+    ref.current = createHoverController(setState, TOOLTIP_DELAY_MS);
+  }
+  useEffect(function () {
+    return function () { ref.current.dispose(); };
+  }, []);
+  return { hoverKey: state.hoverKey, tipKey: state.tipKey, controller: ref.current };
+}
+
+/** Class for one bar segment. The hovered segment takes the outline class,
+ *  every other segment keeps the plain class. */
+function segmentClass(key, hoverKey) {
+  return "ctxmon-seg" + (hoverKey !== null && key === hoverKey ? " ctxmon-seg-on" : "");
+}
+
+/** Left anchor for the segment tooltip: the segment center clamped so the
+ *  tooltip never leaves the bar ends. */
+function tipLeft(center) {
+  return Math.min(92, Math.max(8, center));
+}
+
+/** One segmented bar with the shared hover interaction. Every segment is a
+ *  hover target: hovering outlines that segment only and, after a 1000 ms
+ *  delay, shows a tooltip naming the segment type. Mouse leave clears the
+ *  outline, the tooltip, and the pending timer. The requests bar and both
+ *  panel header bars render through this component, so the interaction ships
+ *  once. */
+function SegmentBar(props) {
+  const segments = props.segments || [];
+  const hover = useSegmentHover();
+  const track = [];
+  let cumulative = 0;
+  let tipCenter = null;
+  let tipLabel = null;
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    const center = tipLeft(cumulative + seg.percent / 2);
+    cumulative += seg.percent;
+    if (hover.tipKey === seg.key) {
+      tipCenter = center;
+      tipLabel = seg.label;
+    }
+    track.push(_jsx("span", {
+      className: segmentClass(seg.key, hover.hoverKey),
+      onMouseEnter: function () { hover.controller.enter(seg.key); },
+      onMouseLeave: hover.controller.leave,
+      style: { width: seg.percent + "%", background: seg.color },
+    }, seg.key));
+  }
+  const children = [_jsx("span", { className: "ctxmon-segtrack", children: track })];
+  if (hover.tipKey !== null && tipLabel !== null) {
+    children.push(_jsx("span", {
+      className: "ctxmon-segtip",
+      style: { left: tipCenter + "%" },
+      children: tipLabel,
+    }));
+  }
+  return _jsx("span", { className: props.className, children: children });
+}
+
 /** Stacked token usage bar for one attempt row. Segments follow the frozen
- *  order and colors; widths are estTokens shares of the row total. The hover
- *  title lists the per-category tokens, the memory split of the prompt, and
- *  the provider-exact prompt_tokens when usage carries it. Renders nothing
- *  when the breakdown is null, so the row degrades to totals. */
+ *  order and colors; widths are estTokens shares of the row total. Per
+ *  segment hover outlines the segment and names it after a 1 s delay. The
+ *  whole-bar breakdown title is superseded by the segment tooltip. Renders
+ *  nothing when the breakdown is null, so the row degrades to totals. */
 function UsageBar(props) {
   const segments = usageSegments(props.breakdown);
   if (!segments) return null;
-  return _jsx("span", {
-    className: "ctxmon-usagebar",
-    title: usageBarTitle(props.breakdown, props.usage),
-    children: segments.map((seg) => _jsx("span", {
-      className: "ctxmon-usagebar-seg",
-      style: { width: seg.percent + "%", background: seg.color },
-    }, seg.key)),
-  });
+  return _jsx(SegmentBar, { className: "ctxmon-usagebar", segments: segments });
 }
 
 // -- socket accelerator ------------------------------------------------------
@@ -837,7 +921,7 @@ function AttemptsPanel(props) {
                   return _jsx("span", { children: fact }, fact);
                 })),
                 }),
-                _jsx(UsageBar, { breakdown: turn.breakdown, usage: turn.usage }),
+                _jsx(UsageBar, { breakdown: turn.breakdown }),
               ],
             }, turn.api_request_id);
           }) })
@@ -1673,6 +1757,7 @@ export default {
 // exports exist so tests/js/run.mjs and tests/js/snapshot.mjs can exercise
 // the pure logic and shallow components without a React runtime.
 export const __test = {
+  TOOLTIP_DELAY_MS,
   AttemptsPanel,
   CompactionDetail,
   CompactionLink,
@@ -1688,6 +1773,7 @@ export const __test = {
   RawPanel,
   SearchPanel,
   SectionsPanel,
+  SegmentBar,
   ShareBar,
   StatusChip,
   SummaryBand,
@@ -1698,6 +1784,7 @@ export const __test = {
   childMap,
   compact,
   compactionDiff,
+  createHoverController,
   copyText,
   deltaLabel,
   estTokens,
@@ -1711,19 +1798,20 @@ export const __test = {
   qs,
   resolveSession,
   roleClass,
+  segmentClass,
   sessionIdShape,
   sessionLabel,
   sharePercent,
   sortedTools,
   sparkData,
   statusDotClass,
+  tipLeft,
   titleFor,
   titleMap,
   toolDescription,
   toolName,
   toolParameters,
   toolSizeBytes,
-  usageBarTitle,
   usagePercent,
   usageSegments,
 };
