@@ -131,6 +131,7 @@ const PLUGIN_CSS = `
 .ctxmon-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ctxmon-bar { width: 64px; height: 4px; border-radius: 2px; background: var(--ui-bg-tertiary); overflow: hidden; flex: none; }
 .ctxmon-bar-fill { display: block; height: 100%; background: var(--ui-accent); opacity: 0.35; }
+.ctxmon-pct { flex: none; min-width: 2.5rem; text-align: right; font-size: 0.6875rem; color: var(--ui-text-secondary); }
 .ctxmon-usagebar { display: flex; width: 100%; height: 6px; border-radius: 3px; overflow: hidden; background: var(--ui-bg-tertiary); flex: none; }
 .ctxmon-usagebar-seg { display: block; height: 100%; }
 .ctxmon-role { flex: none; font-size: 0.6875rem; padding: 1px 6px; border-radius: 4px; color: var(--ui-text-primary); background: var(--ui-bg-tertiary); }
@@ -391,6 +392,14 @@ function sharePercent(value, total) {
   return Math.max(4, Math.round((value / total) * 100));
 }
 
+/** True whole-number share percent for the visible label and tooltip. Null
+ *  when the total is missing. Distinct from sharePercent, which floors a thin
+ *  slice at 4 so the bar stays visible. */
+function percentOf(value, total) {
+  if (!total || total <= 0) return null;
+  return Math.round((value / total) * 100);
+}
+
 /** The facts one attempt sub row shows. The panel title names the surface,
  *  so the rows carry numbers only. */
 function attemptFacts(turn) {
@@ -597,9 +606,11 @@ function Kpi(props) {
   ] });
 }
 
-/** One share bar: a track with a fill at the share percent. */
+/** One share bar: a track with a fill at the share percent. The optional
+ *  title carries the clarity tooltip; the visible percent label sits beside
+ *  the bar in its own flex slot. */
 function ShareBar(props) {
-  return _jsx("span", { className: "ctxmon-bar", children:
+  return _jsx("span", { className: "ctxmon-bar", title: props.title || "", children:
     _jsx("span", {
       className: "ctxmon-bar-fill",
       style: { width: props.percent + "%" },
@@ -846,6 +857,7 @@ function SectionsPanel(props) {
           const chars = Math.max(0, (section.end || 0) - (section.start || 0));
           const key = sectionKey(section);
           const open = key === openKey;
+          const pct = percentOf(chars, totalChars);
           return _jsxs("div", { className: "ctxmon-item", children: [
             _jsxs("button", {
               className: "ctxmon-row" + (open ? " ctxmon-row-on" : ""),
@@ -853,7 +865,11 @@ function SectionsPanel(props) {
               type: "button",
               children: [
                 _jsx("span", { className: "ctxmon-label", children: section.label }),
-                _jsx(ShareBar, { percent: sharePercent(chars, totalChars) }),
+                _jsx(ShareBar, {
+                  percent: sharePercent(chars, totalChars),
+                  title: pct === null ? "" : pct + "% of system prompt chars",
+                }),
+                _jsx("span", { className: "ctxmon-pct", children: pct === null ? "" : pct + "%" }),
                 _jsx("span", { className: "ctxmon-muted", children: compact(chars) + " chars" }),
                 _jsx("span", { className: "ctxmon-muted", children: "~" + compact(estTokens(chars)) + " tok" }),
               ],
@@ -884,6 +900,7 @@ function ToolsPanel(props) {
           const propertyCount = parameters && parameters.properties ? Object.keys(parameters.properties).length : 0;
           const key = toolName(tool) || "(unnamed)";
           const open = key === openKey;
+          const pct = percentOf(row.size, maxSize);
           return _jsxs("div", { className: "ctxmon-item", children: [
             _jsxs("button", {
               className: "ctxmon-row" + (open ? " ctxmon-row-on" : ""),
@@ -891,7 +908,11 @@ function ToolsPanel(props) {
               type: "button",
               children: [
                 _jsx("span", { className: "ctxmon-label ctxmon-mono", children: key }),
-                _jsx(ShareBar, { percent: sharePercent(row.size, maxSize) }),
+                _jsx(ShareBar, {
+                  percent: sharePercent(row.size, maxSize),
+                  title: pct === null ? "" : pct + "% of the largest schema",
+                }),
+                _jsx("span", { className: "ctxmon-pct", children: pct === null ? "" : pct + "%" }),
                 _jsx("span", { className: "ctxmon-muted", children: compact(toolDescription(tool).length) + " chars" }),
                 _jsx("span", { className: "ctxmon-muted", children: propertyCount + " params" }),
               ],
@@ -1380,6 +1401,7 @@ export const __test = {
   fmtStamp,
   fmtTime,
   messageChars,
+  percentOf,
   qs,
   resolveSession,
   roleClass,
