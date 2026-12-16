@@ -116,7 +116,9 @@ with the sign prepended in code because compact() prints unsigned numbers:
 +2.4k, -60k. The first attempt and any null token skip the chip. The filler
 "sent to the model" is deleted. Status dots: ok green, error red, pending
 amber. The selected row gets a 2px accent left border plus the hover fill.
-Rows keep the wave 11 facts inline: a row reads without a click.
+Rows keep the wave 11 facts inline: a row reads without a click. The row
+carries no native title tooltip. The long request name stays in the detail
+panels.
 
 ### Usage bar
 
@@ -134,27 +136,31 @@ One full-width stacked bar renders directly below the sections and tools panel
 heads and spans the panel width. Segments size by relative share: sections by
 share of prompt chars, tools by client-computed JSON byte size against the
 largest schema. One main color per panel, cyan for sections and orange for
-tools. Each sub-item is a hue of the panel color, stepping lightness inside a
+tools. Each sub-item steps hue, saturation, and lightness together inside a
 window measured so every step holds 3:1 or better against both card
-backgrounds. Every step follows the var-with-fallback pattern with a hex
-fallback. The hover interaction is the usage bar interaction: per-segment
-outline plus type-name tooltip after 1 s. The type name is the section label
-or the tool name.
+backgrounds.
+
+The window spans counts 1 to 12 on the continuous step path. Every step
+follows the var-with-fallback pattern with a hex fallback. The hover
+interaction is the usage bar interaction: per-segment outline plus type-name
+tooltip after 1 s. The type name is the section label or the tool name.
 
 ### Sections panel
 
 Rows: label, chars, token estimate. The 64px share bar and the visible percent
 are gone. A full-width header bar below the panel head shows each section
-share of the prompt in the cyan hue family, one step per section. Click
-expands the section text in place, one item open, as today.
+share of the prompt in the cyan hue family, one step per section. Each row
+carries a 4px ribbon at its leading edge in the same color as its header bar
+segment. Click expands the section text in place, one item open, as today.
 
 ### Tools panel
 
 Rows: name in mono, description chars, parameter count. The share bar and the
 visible label are gone. A full-width header bar below the panel head shows
 each schema size in the orange hue family, measured against the largest
-schema. Rows sort descending, so the fattest schemas sit first. Click expands
-the full schema JSON in place.
+schema. Each row carries a 4px ribbon at its leading edge in the same color
+as its header bar segment. Rows sort descending, so the fattest schemas sit
+first. Click expands the full schema JSON in place.
 
 ### Messages panel
 
@@ -212,14 +218,16 @@ Colors, all with hex fallbacks for old hosts:
 | var(--ui-cyan, #4c7f8c) | system role chip tint |
 | var(--ui-accent) | selection border, sparkline, segment hover outline |
 | var(--ui-text-tertiary, #7c7c88) | usage bar other segment |
-| var(--ctxmon-sec-N, hex) | sections header bar, cyan hue family |
-| var(--ctxmon-tool-N, hex) | tools header bar, orange hue family |
+| var(--ctxmon-sec-N, hex) | sections header bar and row ribbons, cyan hue family |
+| var(--ctxmon-tool-N, hex) | tools header bar and row ribbons, orange hue family |
 
 Wave 13 maps the usage bar segments to these tokens. Other is the tertiary
 token. The compression aux chip takes the purple tint. The summary marker chip
 is cyan. The restated-request marker chip is blue. Wave 14 adds the two header
 bar families: cyan steps for sections and orange steps for tools, each step a
-var-with-fallback token.
+var-with-fallback token. Wave 15 widens both families across hue, saturation,
+and lightness. Every sections and tools row ribbon renders the token of its
+header bar segment.
 
 The app defines every semantic token with theme-switching values. Example:
 --ui-green is #1f8a65 in light and #55a583 in dark
@@ -235,8 +243,8 @@ Contrast, WCAG ratio against the card background. The header bar rows measured
 | status dot warning | 5.02 | 9.86 | 3:1 |
 | clear action text red | 5.04 | 4.91 | 4.5:1 |
 | chip text on 14% tint | 15.05 | 9.95 | 4.5:1 |
-| header bar cyan steps | 3.14 | 3.14 | 3:1 |
-| header bar orange steps | 3.16 | 3.12 | 3:1 |
+| header bar cyan steps | 3.06 | 3.10 | 3:1 |
+| header bar orange steps | 4.20 | 3.11 | 3:1 |
 
 Type scale:
 
@@ -324,6 +332,16 @@ through tests/js/snapshot.mjs.
 | W14 audit | three operator notes on the requests bar hover, the pink share bars, and panel header bars drove the round |
 | W14 closure | all three notes closed in the wave 14 build |
 | W14 re-measure | C3 row now 0 share bars, 2 header bars, 12 usage bars, 1 sparkline |
+
+## Wave 15
+
+Three operator notes on the hue spread, row ribbons, and the request row
+tooltip closed in this wave. The node harness reports OK 42.
+
+| Row | Entry |
+|---|---|
+| W15 audit | three operator notes on the header bar hue spread, the row ribbons, and the request row tooltip drove the round |
+| W15 closure | all three notes closed in the wave 15 build |
 
 ## Constraints
 

@@ -616,6 +616,14 @@ A full-width stacked bar renders directly below both panel heads and spans the p
 
 The usage bar loses its whole breakdown title. Hovering any bar segment outlines that segment only and shows a tooltip naming the segment type after a 1000 ms delay. Mouse leave clears the outline, the tooltip, and the pending timer. The hover interaction ships once in SegmentBar and serves all three bars.
 
+Delta 2026-12-16, wave 15: operator feedback on the hue spread, row ribbons, and the request row tooltip. This delta records what shipped. It overrides the header bar hue text above where they conflict.
+
+The sections and tools header bars step hue, saturation, and lightness together inside the measured window. The window spans counts 1 to 12 on the continuous step path, and every step holds 3:1 or better against both card backgrounds. The worst measured step keeps 3.06:1 on light and 3.10:1 on dark for the cyan family. The orange family keeps 4.20:1 and 3.11:1.
+
+Each sections and tools row carries a 4px ribbon at its leading edge. The ribbon color is the header bar segment color at the same index. Both panels build the color array once and pass the same value to the segment and the ribbon, so the two can never diverge.
+
+The request rows lose their native title tooltip. The long request name stays in the detail panels. The wave 14 segment hover stays exactly as shipped.
+
 ## Implementation waves
 
 | Wave | Content | Gate |
