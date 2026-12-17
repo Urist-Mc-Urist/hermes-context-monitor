@@ -74,14 +74,18 @@ Icon, title, the session picker, and the follow link stay from wave 11. The
 search toggle joins the left packed group, so the right edge stays clear. The
 toggle carries an aria-label and title.
 
-The session picker replaces the native select in wave 18. A trigger button
-shows the current session label and request count and opens a panel below it.
-The panel lists root sessions by last activity and nests each subagent child
-under its parent. Each row shows the resolved label, the request count, and a
-relative time. A child row carries a child marker, the subagent id, the role,
-and the parent label. A rotated session names the session it continued from.
-The focused row and the selected row carry distinct markers. Escape or an
-outside click closes the panel.
+The session picker replaces the native select in wave 18 and gained its
+hierarchy in wave 19. A trigger button shows the current conversation title
+and request count and opens a panel below it. A compaction lineage renders as
+one group. An uppercase header states the conversation title and the member
+count. The members chain oldest first on a purple tint, each continuation
+marked with an arrow. A lineage naming an absent member degrades to a
+standalone row with a branch pill.
+
+Subagent children nest beneath the row they belong to on a blue tint, with a
+child marker, the subagent id, the role, and the parent identity. Groups rank
+by their newest member's activity. The focused row and the selected row carry
+distinct markers. Escape or an outside click closes the panel.
 
 ### Summary band
 
@@ -430,6 +434,16 @@ harness reports OK 55.
 |---|---|
 | W18 audit | three operator notes on the session dropdown navigability, the lost session titles, and the unclear child-parent links drove the round |
 | W18 closure | all three notes closed in the wave 18 build |
+
+## Wave 19
+
+Operator review called the picker a flat list with no visible hierarchy. This
+wave closed that finding. The node harness reports OK 57.
+
+| Row | Entry |
+|---|---|
+| W19 audit | one operator note on the flat session list and the unclear branch and sub-agent shapes drove the round |
+| W19 closure | the finding closed in the wave 19 build |
 
 ## Constraints
 

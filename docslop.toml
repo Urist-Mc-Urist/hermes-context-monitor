@@ -14,8 +14,9 @@ default = 900
 # 8951, raised 8800 -> 9000 on 2026-12-11. Budgets are loose by operator
 # directive. 2026-12-16: docslop docs budget --write re-derived every row
 # from measured tokens with 10% headroom (docs/WRITING.md convention) and
-# added the wave 13 plan row.
-"docs/DESIGN.md" = 11875
+# added the wave 13 plan row. Wave 19 delta measured 11904, raised
+# 11875 -> 13100 in the same commit.
+"docs/DESIGN.md" = 13100
 # UI spec sheet for wave 12, v2 measured 2517 on 2026-12-11. The wave 12
 # verification table measured 2723, raised 2600 -> 2800 in the same commit.
 # Wave 18 picker section measured 5112, raised 5000 -> 5700 in the same commit.

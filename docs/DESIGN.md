@@ -677,6 +677,19 @@ child fields and the children list derive from the subagent links. The lineage
 derives from the compactions table. list_sessions stays available. The route
 stays backward compatible. The dashboard reader stays read-only.
 
+Delta 2026-12-16, wave 19: operator review called the wave 18 picker a flat
+list. Nothing showed what belongs to what, or whether a session is a branch
+or a sub-agent. This delta records the hierarchy fix. It changes presentation
+only. The wave 18 row fields stay the source.
+
+A compaction lineage now renders as one group. An uppercase header states the
+conversation title and the member count. The members chain oldest first on a
+purple tint, each continuation marked with an arrow. A lineage naming an
+absent member degrades to a standalone row with a branch pill. Subagent
+children nest beneath the row they belong to on a blue tint. Groups rank by
+their newest member's activity, so a chain stays near its most recent
+session. The trigger prefers the resolved conversation title.
+
 ## Implementation waves
 
 | Wave | Content | Gate |
