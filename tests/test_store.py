@@ -362,7 +362,7 @@ def test_briefs_exclude_payload(tmp_path):
     assert store.briefs([]) == []
 
 
-# -- wave 13 U1: breakdown column and migration ---------------------------
+# -- breakdown column and migration ----------------------------------------
 
 def test_insert_computes_breakdown(tmp_path):
     store = make_store(tmp_path)
@@ -413,15 +413,15 @@ def test_breakdown_math_list_content_and_unknown_roles(tmp_path):
     assert breakdown["other_chars"] == 3
 
 
-PRE_WAVE13_REQUEST_COLUMNS = ", ".join(
+PRE_BREAKDOWN_REQUEST_COLUMNS = ", ".join(
     column for column in REQUEST_COLUMNS if not column.startswith("breakdown"))
 
 
 def make_legacy_db(path):
-    """A requests table as stored before wave 13: no breakdown column."""
+    """A requests table as stored before the breakdown column."""
     conn = sqlite3.connect(path)
     with conn:
-        conn.execute("CREATE TABLE requests (%s)" % PRE_WAVE13_REQUEST_COLUMNS)
+        conn.execute("CREATE TABLE requests (%s)" % PRE_BREAKDOWN_REQUEST_COLUMNS)
         conn.execute(
             "INSERT INTO requests (api_request_id, session_id, started_at, "
             "system_prompt, messages, tools, sections) "
@@ -461,7 +461,7 @@ def test_reader_store_never_migrates(tmp_path):
     assert "breakdown" not in columns
 
 
-# -- wave 13 U1: writer-only backfill -------------------------------------
+# -- writer-only backfill --------------------------------------------------
 
 def test_backfill_fills_null_rows(tmp_path):
     path = tmp_path / "backfill.db"
@@ -515,7 +515,7 @@ def test_backfill_noop_without_injected_connection(tmp_path):
     assert value is None
 
 
-# -- wave 13 U1: turn row additions ----------------------------------------
+# -- turn row additions ----------------------------------------------------
 
 def test_list_turns_carries_aux_usage_breakdown(tmp_path):
     store = make_store(tmp_path, retention_days=365)
@@ -547,7 +547,7 @@ def test_list_turns_legacy_db_breakdown_null(tmp_path):
     assert turns[0]["breakdown"] is None
 
 
-# -- wave 13 U1: compaction links ------------------------------------------
+# -- compaction links ------------------------------------------------------
 
 def test_compaction_links_rotation_pair(tmp_path):
     """A rotated pair: before links into the old session, after into the new."""
@@ -610,7 +610,7 @@ def test_compaction_links_null_when_no_requests(tmp_path):
     assert row["compression"] is None
 
 
-# -- wave 13 U1 task 5: the full legacy path --------------------------------
+# -- the full legacy path --------------------------------------------------
 
 def test_migrated_legacy_row_backfills(tmp_path):
     """Init migrates the old database, then the backfill fills the old row."""
@@ -630,7 +630,7 @@ def test_migrated_legacy_row_backfills(tmp_path):
         connection.close()
 
 
-# -- wave 17: ordered per-message breakdown sequence -------------------------
+# -- ordered per-message breakdown sequence --------------------------------
 
 def test_sequence_system_first_message_no_duplicate(tmp_path):
     """The system prompt stored as messages[0] yields exactly one entry."""
@@ -784,7 +784,7 @@ def test_list_turns_carries_sequence(tmp_path):
                         {"role": "user", "chars": 5}]
 
 
-# -- wave 18: session index enrichment ---------------------------------------
+# -- session index enrichment ----------------------------------------------
 
 def test_session_index_unlinked_session(tmp_path):
     """No links and no compactions: null child fields, empty children,

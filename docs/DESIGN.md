@@ -120,7 +120,7 @@ What arrives whole and what can drop, per channel.
 | Tool schemas and kwargs copy | `request.body` | host char cap, 50,000 by default |
 | Compaction events | `post_compaction` | none |
 
-The char cap lives in the host sanitizer, not in this plugin. Past it the
+The char cap lives in the host sanitizer. Past it the
 whole `request` payload becomes a `_truncated` marker, so `tools` and `body`
 arrive empty while `tool_count` and `message_count` survive from agent state.
 The record flags that in the `truncated` column and the Tools panel names it.

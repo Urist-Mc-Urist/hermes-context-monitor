@@ -91,7 +91,7 @@ def test_sessions_lists(api):
 
 
 def test_sessions_row_defaults_without_links(api):
-    """Wave 18: a session with no links and no compactions carries null
+    """A session with no links and no compactions carries null
     child fields, empty children, and lineage of self through the route."""
     module, store = api
     store.insert(sample_record())
@@ -106,8 +106,8 @@ def test_sessions_row_defaults_without_links(api):
     json.dumps(payload)
 
 
-def test_sessions_carry_wave18_fields(api):
-    """Wave 18: the frozen row contract through the dashboard handler.
+def test_sessions_carry_lineage_fields(api):
+    """The frozen row contract through the dashboard handler.
     Every row carries the five new keys, links stay backward compatible,
     and the payload serializes."""
     module, store = api
@@ -205,7 +205,7 @@ def test_session_compactions(api):
     assert payload["compactions"][1]["kind"] == "micro"
 
 
-def test_session_turns_carry_wave13_fields(api):
+def test_session_turns_carry_row_contract(api):
     """The frozen turn row contract, through the dashboard handler."""
     module, store = api
     store.insert(sample_record(rid="req-1", usage={"prompt_tokens": 4321}))
@@ -222,7 +222,7 @@ def test_session_turns_carry_wave13_fields(api):
 
 
 def test_session_turns_carry_breakdown_sequence(api):
-    """Wave 17: the ordered sequence reaches the renderer unchanged."""
+    """The ordered sequence reaches the renderer unchanged."""
     module, store = api
     prompt = "# Project Context\nrules"
     store.insert(sample_record(
@@ -238,7 +238,7 @@ def test_session_turns_carry_breakdown_sequence(api):
 
 
 def test_request_detail_carries_breakdown_sequence(api):
-    """Wave 17: request_detail parses the breakdown with the sequence."""
+    """request_detail parses the breakdown with the sequence."""
     module, store = api
     prompt = "# Project Context\nrules"
     store.insert(sample_record(

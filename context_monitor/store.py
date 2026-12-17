@@ -235,7 +235,7 @@ class Store:
             logger.debug("context monitor: db chmod failed", exc_info=True)
 
     def _migrate_breakdown(self, conn):
-        """Add the breakdown column to a pre-wave-13 requests table.
+        """Add the breakdown column to a legacy requests table.
 
         The PRAGMA check skips fresh and already-migrated databases. A
         duplicate-column OperationalError means another writer raced the
@@ -357,7 +357,7 @@ class Store:
             return cursor.rowcount > 0
 
     def backfill_breakdown(self):
-        """Fill breakdown for rows stored before wave 13. Writer path only.
+        """Fill breakdown for rows stored before the column existed.
 
         The injected connection guards the write: a reader store opens by
         db_path and returns 0 without touching the database. Rows already
@@ -629,7 +629,7 @@ class Store:
         """Attempt rows for one session, oldest first.
 
         Rows carry aux_task plus parsed usage and breakdown. Rows stored
-        before wave 13 carry breakdown null until the writer backfill lands.
+        before the column carry breakdown null until the writer backfill lands.
         A database without the column reads null instead of failing.
         """
         conn = self._reader()

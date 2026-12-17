@@ -322,7 +322,7 @@ class CaptureSink:
         return redacted
 
     def _run(self):
-        # One-shot backfill for pre-wave-13 rows. Writer thread, fail-open.
+        # One-shot backfill for legacy rows. Writer thread, fail-open.
         try:
             self._store.backfill_breakdown()
         except Exception:

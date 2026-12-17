@@ -1,5 +1,5 @@
 /**
- * Context Monitor - desktop UI, wave 18.
+ * Context Monitor - desktop UI.
  *
  * One page that fills the viewport: header, summary band, a grid of panels,
  * and a footer. The search overlay opens over the grid without a layout row.
@@ -73,12 +73,11 @@ const STALE_MS = 60000;
 const TITLES_STALE_MS = 300000;
 const TITLES_LIMIT = 200;
 const TOOLTIP_DELAY_MS = 1000;
-// Panel header bar palettes. Wave 17 drops panel hue ownership: sections no
-// longer keep the cyan family and tools no longer keep the orange wheel,
-// because adjacent distinctness matters more than panel identity. Both bars
-// share one qualitative palette. The 12 hues sit 30 degrees apart from the
-// offset at fixed saturation. Each hue carries a luminance target cycled over
-// five levels inside the band that holds 3:1 or better against both card
+// Panel header bar palettes. Adjacent distinctness outranks panel identity,
+// so both bars share one qualitative palette. The 12 hues sit 30 degrees
+// apart from the offset at fixed saturation. Each hue carries a luminance
+// target cycled over five levels inside the band that holds 3:1 or better
+// against both card
 // backgrounds (#ffffff and #1d1f26). The (i * 7) % 5 cycle is coprime with
 // the greedy hue steps, so adjacent picks never share a luminance level.
 // Counts above 12 double the pool: every hue gains a second variant whose
