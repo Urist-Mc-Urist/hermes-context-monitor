@@ -83,8 +83,9 @@ marked with an arrow. A lineage naming an absent member degrades to a
 standalone row with a branch pill.
 
 Subagent children nest beneath the row they belong to on a blue tint, with a
-child marker, the subagent id, the role, and the parent identity. Groups rank
-by their newest member's activity. The panel spans 340px to 520px wide and
+sub-agent marker and the subagent id. The nesting and the group header carry
+the parent identity, so the row does not restate it. Groups rank by their
+newest member's activity. The panel spans 340px to 520px wide and
 scrolls past 440px tall. Rows stretch to the panel width minus their indent.
 The focused row and the selected row carry distinct markers. Escape or an
 outside click closes the panel.
@@ -468,6 +469,18 @@ by its margin. Rows now stretch instead. The node harness reports OK 57.
 |---|---|
 | W21 audit | one operator report on row overrun and the horizontal scrollbar drove the round |
 | W21 closure | the report closed in the wave 21 build |
+
+## Wave 22
+
+The operator flagged the child row role pill and the restated parent name as
+redundant. The marker pill now reads sub-agent. This wave drops the role pill
+and the restated parent name. The nesting and the group header carry the
+parent identity. The node harness reports OK 57.
+
+| Row | Entry |
+|---|---|
+| W22 audit | one operator note on the redundant role and parent text drove the round |
+| W22 closure | the note closed in the wave 22 build |
 
 ## Constraints
 

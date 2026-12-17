@@ -702,6 +702,12 @@ the bottom of the panel. Rows now stretch to the panel width minus their
 indent. Presentation only. The wave 20 sizing and the wave 19 hierarchy
 stay the source.
 
+Delta 2026-12-16, wave 22: the operator flagged the child row role pill and
+the restated parent name as redundant. The row drops the role pill and the
+restated parent name. The nesting and the group header carry the parent
+identity. The marker pill now reads sub-agent. Presentation only. The wave
+21 row sizing and the wave 19 hierarchy stay the source.
+
 ## Implementation waves
 
 | Wave | Content | Gate |
