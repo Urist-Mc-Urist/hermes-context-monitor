@@ -638,6 +638,16 @@ Both palettes keep every step at 3:1 or better against both card backgrounds. Th
 
 The tools header bar hover verifies end to end against the shared SegmentBar interaction. Entering a segment starts the tooltip timer at exactly 1000 ms. The tooltip names the tool. The entered segment carries the outline class. Leave clears the outline, the tooltip, and the pending timer. The harness drives the tools chain with fake payloads. No hover timing or sections and requests behavior changed.
 
+Delta 2026-12-16, wave 17: operator feedback on the bar gradients and the request bar aggregation. This delta records what shipped. It overrides the per-panel hue text and the frozen usage bar segment order above where they conflict.
+
+The sections and tools header bars drop their index gradients for one shared qualitative palette. The palette holds 12 hues 30 degrees apart at a fixed saturation of 70. Each hue carries a luminance target cycled over five levels. A greedy farthest-first assignment picks each color as the unused candidate farthest from the previous pick in RGB distance. Counts past 12 double the pool with a luminance-shifted second variant per hue.
+
+The operator dropped panel hue ownership, so the sections cyan family and the tools wheel are gone. The worst measured adjacent pair across counts 1 to 36 keeps RGB distance 161.1 and CIE dE76 78.3. The contrast floor keeps 3.33:1 on light and 3.35:1 on dark. The token mechanism and the ribbon match from one shared color array stay intact.
+
+The request bar renders the ordered message breakdown. The backend derives breakdown.sequence at write time: one entry per message, role and content chars, in stored order. A system prompt stored apart from the messages prepends as the first entry. The bar draws one role-colored segment per message, sized by estTokens. Tool schemas get no segment, because the tools panel covers them. Rows stored before this wave carry no sequence and fall back to the aggregate bar.
+
+The request bar scales against the context window when the displayed session is the focused session. context_max is not a captured field. It arrives from the session context_breakdown RPC for the focused session. Each segment takes its estTokens over context_max. The unfilled track shows the free context. When the messages overflow the window, every segment scales down proportionally so the fill clamps at 100 percent. A pinned session or a missing context_max keeps the bar self-relative.
+
 ## Implementation waves
 
 | Wave | Content | Gate |

@@ -122,13 +122,28 @@ panels.
 
 ### Usage bar
 
-One stacked bar renders per attempt row. Segment order is prompt, tools, user,
-assistant, tool results, other. Widths are estTokens shares, chars over 4. The
-prompt segment renders the whole system prompt. Memory folds into it. A null
-breakdown draws no bar. The row degrades to totals. The whole-bar title is
-gone. Hovering a segment outlines that segment only and, after a 1000 ms
-delay, a tooltip names the segment type. Mouse leave clears the outline, the
-tooltip, and the pending timer. No tooltip when the pointer leaves within 1 s.
+One stacked bar renders per attempt row. The primary path reads
+breakdown.sequence: one segment per message in stored order, colored by role.
+System renders cyan, user blue, assistant purple, tool orange. Unknown roles
+render tertiary. Widths are estTokens shares, chars over 4. The tooltip names
+the role and the token estimate. Malformed entries are skipped. A null
+breakdown draws no bar. The row degrades to totals.
+
+Rows stored before wave 17 carry no sequence. Those rows fall back to the
+aggregated bar: prompt, tools, user, assistant, tool results, other. The
+prompt segment renders the whole system prompt. Memory folds into it.
+
+When the displayed session is the focused session, widths scale against the
+context window. context_max arrives from the session context_breakdown RPC.
+Each segment takes its estTokens over context_max. The unfilled track is the
+free context. When the messages overflow the window, every segment scales
+down proportionally so the fill clamps at 100 percent. A pinned session or a
+missing context_max keeps the bar self-relative.
+
+The whole-bar title is gone. Hovering a segment outlines that segment only
+and, after a 1000 ms delay, a tooltip names the segment. Mouse leave clears
+the outline, the tooltip, and the pending timer. No tooltip when the pointer
+leaves within 1 s.
 
 ### Panel header bars
 
@@ -137,28 +152,32 @@ heads and spans the panel width. Segments size by relative share: sections by
 share of prompt chars, tools by client-computed JSON byte size against the
 largest schema.
 
-Sections keep the cyan hue family: hue, saturation, and lightness step
-together inside the family window. The operator released the single-hue
-constraint for tools in wave 16. Tools spread a categorical wheel. Hues step
-evenly around the wheel from the 20 degree offset. Saturation steps down the
-index. The lightness of each step is solved so the relative luminance lands
-on a target that steps up the index. Both palettes keep every step at 3:1 or
-better against both card backgrounds.
+Both bars draw from one shared qualitative palette. The palette holds 12 hues
+30 degrees apart at a fixed saturation of 70. Each hue carries a luminance
+target cycled over five levels. A greedy farthest-first assignment picks each
+color as the unused candidate farthest from the previous pick in RGB distance.
+Counts past 12 double the pool with a luminance-shifted second variant per hue.
+The operator dropped panel hue ownership, so the sections cyan family and the
+tools wheel are gone.
 
-Both palettes span counts 1 to 12 on the continuous step path. Every step
-follows the var-with-fallback pattern with a hex fallback. The hover
-interaction is the usage bar interaction: per-segment outline plus type-name
-tooltip after 1 s. The type name is the section label or the tool name. The
-harness drives the tools bar end to end. Entering a segment starts the
-tooltip timer at exactly 1 s. The tooltip names the tool. The entered segment
-carries the outline class. Leave clears the outline, the tooltip, and the
-pending timer.
+The worst measured adjacent pair across counts 1 to 36 keeps RGB distance
+161.1 and CIE dE76 78.3. The contrast floor keeps 3.33:1 on light and 3.35:1
+on dark, both at or above the 3:1 requirement. The assignment is
+deterministic. Every step follows the var-with-fallback pattern with a hex
+fallback.
+
+The hover interaction is the usage bar interaction: per-segment outline plus
+type-name tooltip after 1 s. The type name is the section label or the tool
+name. The harness drives the tools bar end to end. Entering a segment starts
+the tooltip timer at exactly 1 s. The tooltip names the tool. The entered
+segment carries the outline class. Leave clears the outline, the tooltip, and
+the pending timer.
 
 ### Sections panel
 
 Rows: label, chars, token estimate. The 64px share bar and the visible percent
 are gone. A full-width header bar below the panel head shows each section
-share of the prompt in the cyan hue family, one step per section. Each row
+share of the prompt in the shared palette, one segment per section. Each row
 carries a 4px ribbon at its leading edge in the same color as its header bar
 segment. Click expands the section text in place, one item open, as today.
 
@@ -166,7 +185,7 @@ segment. Click expands the section text in place, one item open, as today.
 
 Rows: name in mono, description chars, parameter count. The share bar and the
 visible label are gone. A full-width header bar below the panel head shows
-each schema size in the categorical wheel palette, measured against the
+each schema size in the shared palette, measured against the
 largest schema. Each row carries a 4px ribbon at its leading edge in the same
 color as its header bar segment. Rows sort descending, so the fattest schemas
 sit first. Click expands the full schema JSON in place.
@@ -244,8 +263,8 @@ Colors, all with hex fallbacks for old hosts:
 | var(--ui-cyan, #4c7f8c) | system role chip tint |
 | var(--ui-accent) | selection border, sparkline, segment hover outline |
 | var(--ui-text-tertiary, #7c7c88) | usage bar other segment |
-| var(--ctxmon-sec-N, hex) | sections header bar and row ribbons, cyan hue family |
-| var(--ctxmon-tool-N, hex) | tools header bar and row ribbons, categorical wheel palette |
+| var(--ctxmon-sec-N, hex) | sections header bar and row ribbons, shared palette |
+| var(--ctxmon-tool-N, hex) | tools header bar and row ribbons, shared palette |
 
 Wave 13 maps the usage bar segments to these tokens. Other is the tertiary
 token. The compression aux chip takes the purple tint. The summary marker chip
@@ -253,9 +272,9 @@ is cyan. The restated-request marker chip is blue. Wave 14 adds the two header
 bar families: cyan steps for sections and orange steps for tools, each step a
 var-with-fallback token. Wave 15 widens both families across hue, saturation,
 and lightness. Wave 16 replaces the tools orange family with the categorical
-wheel: hues step around the wheel and each step lightness is solved against
-the contrast band. Every sections and tools row ribbon renders the token of
-its header bar segment.
+wheel. Wave 17 replaces both families with one shared qualitative palette. The
+ordered request bar colors segments with the same role tokens. Every sections
+and tools row ribbon renders the token of its header bar segment.
 
 The app defines every semantic token with theme-switching values. Example:
 --ui-green is #1f8a65 in light and #55a583 in dark
@@ -271,10 +290,9 @@ Contrast, WCAG ratio against the card background. The header bar rows measured
 | status dot warning | 5.02 | 9.86 | 3:1 |
 | clear action text red | 5.04 | 4.91 | 4.5:1 |
 | chip text on 14% tint | 15.05 | 9.95 | 4.5:1 |
-| header bar cyan steps | 3.06 | 3.10 | 3:1 |
-| tools wheel steps | 3.17 | 3.29 | 3:1 |
+| shared palette steps | 3.33 | 3.35 | 3:1 |
 
-The cyan and tools rows hold the worst case over counts 1 to 12.
+The shared palette row holds the worst case over counts 1 to 36.
 
 Type scale:
 
@@ -382,6 +400,16 @@ the tools bar hover closed in this wave. The node harness reports OK 46.
 |---|---|
 | W16 audit | three operator notes on the compaction summary, the tools hue spread, and the tools bar hover drove the round |
 | W16 closure | all three notes closed in the wave 16 build |
+
+## Wave 17
+
+Three operator notes on the header bar gradients, the request bar aggregation,
+and the window scaling closed in this wave. The node harness reports OK 50.
+
+| Row | Entry |
+|---|---|
+| W17 audit | three operator notes on the header bar gradients, the request bar aggregation, and the window scaling drove the round |
+| W17 closure | all three notes closed in the wave 17 build |
 
 ## Constraints
 
