@@ -1,9 +1,14 @@
 /**
- * Context Monitor - desktop UI, wave 17.
+ * Context Monitor - desktop UI, wave 18.
  *
  * One page that fills the viewport: header, summary band, a grid of panels,
  * and a footer. The search overlay opens over the grid without a layout row.
  * No page scroll above 1100px: every panel scrolls inside its own bounds.
+ *
+ * The session picker replaces the flat native select: a grouped listbox that
+ * carries conversation titles across the compaction lineage, nests subagent
+ * children under their parent, and shows each session's request count and
+ * relative last-activity time inline.
  *
  * The summary band carries the live context KPIs of the focused session and
  * the attempts and token growth of the displayed session. Each cluster names
@@ -105,9 +110,19 @@ const PLUGIN_CSS = `
 .ctxmon { position: relative; height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; padding: 12px 16px; color: var(--ui-text-primary); font-size: 0.8125rem; min-width: 0; font-variant-numeric: tabular-nums; }
 .ctxmon-header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: none; }
 .ctxmon-title { font-size: 0.8125rem; font-weight: 600; letter-spacing: -0.01em; }
-.ctxmon-select { border: 1px solid var(--dt-border); background: var(--ui-bg-card); color: var(--ui-text-primary); border-radius: 6px; padding: 4px 8px; font-size: 0.75rem; max-width: 22rem; color-scheme: light; }
-.ctxmon-select option { background: var(--ui-bg-card); color: var(--ui-text-primary); }
-.dark .ctxmon-select, .dark .ctxmon-input { color-scheme: dark; }
+.ctxmon-picker { position: relative; flex: none; min-width: 0; }
+.ctxmon-picker-trigger { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--dt-border); background: var(--ui-bg-card); color: var(--ui-text-primary); border-radius: 6px; padding: 4px 8px; font-size: 0.75rem; max-width: 22rem; cursor: pointer; color-scheme: light; }
+.ctxmon-picker-trigger:hover { background: var(--chrome-action-hover); }
+.ctxmon-picker-trigger-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ctxmon-picker-trigger-count { flex: none; color: var(--ui-text-tertiary); font-size: 0.6875rem; }
+.ctxmon-picker-panel { position: absolute; top: calc(100% + 4px); left: 0; z-index: 25; display: flex; flex-direction: column; gap: 2px; min-width: 280px; max-width: 360px; max-height: 320px; overflow-y: auto; border: 1px solid var(--dt-border); border-radius: 8px; background: var(--ui-bg-elevated, var(--ui-bg-card)); padding: 4px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25); color-scheme: light; }
+.ctxmon-prow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; width: 100%; padding: 4px 8px; border: 1px solid transparent; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 0.75rem; text-align: left; cursor: pointer; min-width: 0; }
+.ctxmon-prow:hover { background: var(--chrome-action-hover); }
+.ctxmon-prow-on { background: var(--chrome-action-hover); border-color: var(--ui-accent); }
+.ctxmon-marker-child { background: var(--ui-bg-tertiary); background: color-mix(in srgb, var(--ui-blue, #0053fd) 16%, transparent); }
+.ctxmon-marker-rotated { background: var(--ui-bg-tertiary); background: color-mix(in srgb, var(--ui-purple, #9e94d5) 18%, transparent); }
+.ctxmon-marker-focused { background: var(--ui-bg-tertiary); background: color-mix(in srgb, var(--ui-green, #1f8a65) 18%, transparent); }
+.dark .ctxmon-picker-trigger, .dark .ctxmon-picker-panel, .dark .ctxmon-input { color-scheme: dark; }
 .ctxmon-link { border: 0; background: none; color: var(--ui-accent); font-size: 0.75rem; cursor: pointer; padding: 0; }
 .ctxmon-link:hover { text-decoration: underline; }
 .ctxmon-link-danger { color: var(--ui-red, #cf2d56); }
@@ -382,6 +397,21 @@ function fmtDuration(ms) {
   if (typeof ms !== "number" || !isFinite(ms)) return "";
   if (ms < 1000) return Math.round(ms) + "ms";
   return (ms / 1000).toFixed(1) + "s";
+}
+
+/** Relative last-activity label: "just now", "5m ago", "2h ago", "3d ago".
+ *  nowEpoch overrides the clock for deterministic tests. Empty for a missing
+ *  or non-finite timestamp, and a future stamp clamps to now. */
+function relTime(epochSeconds, nowEpoch) {
+  if (typeof epochSeconds !== "number" || !isFinite(epochSeconds)) return "";
+  const now = typeof nowEpoch === "number" && isFinite(nowEpoch)
+    ? nowEpoch : Math.floor(Date.now() / 1000);
+  let delta = now - epochSeconds;
+  if (!isFinite(delta) || delta < 0) delta = 0;
+  if (delta < 60) return "just now";
+  if (delta < 3600) return Math.floor(delta / 60) + "m ago";
+  if (delta < 86400) return Math.floor(delta / 3600) + "h ago";
+  return Math.floor(delta / 86400) + "d ago";
 }
 
 function qs(params) {
@@ -835,12 +865,125 @@ function childMap(sessionsData) {
   return map;
 }
 
-function sessionOptionLabel(session, titles, focusedSessionId, children) {
-  const title = titleFor(titles, session.session_id);
-  let label = title ? title + " · " + lastSegment(session.session_id) : session.session_id;
-  if (focusedSessionId && focusedSessionId === session.session_id) label += " · focused";
-  if (children[session.session_id]) label += " · child";
-  return label;
+/** Display title for one session across its compaction lineage. The host
+ *  title for the session itself wins. Otherwise the first title found by
+ *  scanning the lineage oldest first. Null when no member is titled, so every
+ *  member of a compaction group shows the same conversation title. */
+function groupTitle(lineage, titles, selfId) {
+  if (selfId) {
+    const own = titleFor(titles, selfId);
+    if (own) return own;
+  }
+  const ids = Array.isArray(lineage) ? lineage : [];
+  for (let i = 0; i < ids.length; i++) {
+    const title = titleFor(titles, ids[i]);
+    if (title) return title;
+  }
+  return null;
+}
+
+/** Rotation facts for one session. A session is rotated when its lineage has
+ *  more than one member or its predecessor differs from itself. The
+ *  predecessor is the lineage member immediately before the session, and its
+ *  last id segment names what the session continued from. */
+function rotationInfo(session) {
+  const selfId = session && session.session_id ? session.session_id : null;
+  const lineage = session && Array.isArray(session.lineage) && session.lineage.length
+    ? session.lineage : [selfId];
+  const idx = selfId !== null ? lineage.indexOf(selfId) : -1;
+  const predecessorId = idx > 0 ? lineage[idx - 1] : null;
+  const rotated = lineage.length > 1 || (predecessorId !== null && predecessorId !== selfId);
+  return {
+    rotated: rotated,
+    predecessorId: predecessorId,
+    predecessorLabel: predecessorId ? (lastSegment(predecessorId) || predecessorId) : null,
+  };
+}
+
+function activityOf(session) {
+  return session && typeof session.last_activity === "number" && isFinite(session.last_activity)
+    ? session.last_activity : 0;
+}
+
+/** One picker row for a session: the resolved label, request count, relative
+ *  time, and the child and rotation facts the picker renders. */
+function buildPickerRow(entry, titles, nowEpoch, depth, byId) {
+  const lineage = Array.isArray(entry.lineage) && entry.lineage.length ? entry.lineage : [entry.session_id];
+  const title = groupTitle(lineage, titles, entry.session_id);
+  const label = title || (lastSegment(entry.session_id) || entry.session_id);
+  const parentId = entry.parent_session_id || null;
+  let parentLabel = null;
+  if (parentId) {
+    const parent = byId[parentId];
+    if (parent) {
+      const parentLineage = Array.isArray(parent.lineage) && parent.lineage.length ? parent.lineage : [parentId];
+      parentLabel = groupTitle(parentLineage, titles, parentId) || (lastSegment(parentId) || parentId);
+    } else {
+      parentLabel = lastSegment(parentId) || parentId;
+    }
+  }
+  const rotation = rotationInfo(entry);
+  return {
+    session_id: entry.session_id,
+    label: label,
+    title: title,
+    request_count: typeof entry.request_count === "number" && isFinite(entry.request_count) ? entry.request_count : 0,
+    last_activity: entry.last_activity,
+    rel_time: relTime(entry.last_activity, nowEpoch),
+    depth: depth,
+    is_child: Boolean(parentId),
+    child_subagent_id: entry.child_subagent_id || null,
+    child_role: entry.child_role || null,
+    parent_session_id: parentId,
+    parent_label: parentLabel,
+    rotated: rotation.rotated,
+    predecessor_label: rotation.predecessorLabel,
+  };
+}
+
+/** Ordered picker rows. Root sessions sort by last activity descending; each
+ *  parent's children nest directly beneath it, also by last activity
+ *  descending. Rows with an empty session_id (compression or aux) are skipped.
+ *  Missing new keys degrade defensively: absent lineage means [session_id],
+ *  absent children mean [], absent parent fields mean null, so an older
+ *  backend never crashes the picker. nowEpoch overrides the clock for tests. */
+function sessionTree(sessions, titles, nowEpoch) {
+  const list = Array.isArray(sessions) ? sessions : [];
+  const byId = {};
+  const ids = [];
+  for (let i = 0; i < list.length; i++) {
+    const entry = list[i];
+    if (!entry || typeof entry.session_id !== "string" || entry.session_id === "") continue;
+    if (byId[entry.session_id]) continue;
+    byId[entry.session_id] = entry;
+    ids.push(entry.session_id);
+  }
+  const childIdsOf = {};
+  const rootIds = [];
+  for (let i = 0; i < ids.length; i++) {
+    const id = ids[i];
+    const parentId = byId[id].parent_session_id || null;
+    if (parentId && parentId !== id && byId[parentId]) {
+      if (!childIdsOf[parentId]) childIdsOf[parentId] = [];
+      childIdsOf[parentId].push(id);
+    } else {
+      rootIds.push(id);
+    }
+  }
+  const byActivity = function (a, b) { return activityOf(byId[b]) - activityOf(byId[a]); };
+  rootIds.sort(byActivity);
+  const rows = [];
+  const seen = {};
+  function emit(id, depth) {
+    if (seen[id]) return;
+    seen[id] = true;
+    rows.push(buildPickerRow(byId[id], titles, nowEpoch, depth, byId));
+    const kids = childIdsOf[id] || [];
+    kids.sort(byActivity);
+    for (let j = 0; j < kids.length; j++) emit(kids[j], depth + 1);
+  }
+  for (let i = 0; i < rootIds.length; i++) emit(rootIds[i], 0);
+  return rows;
 }
 
 // -- shared chrome -----------------------------------------------------------
@@ -1793,6 +1936,93 @@ function SearchPanel(props) {
   });
 }
 
+// -- session picker --------------------------------------------------------------
+
+/** The grouped session picker: a button trigger carrying the current label,
+ *  request count, and caret that opens an absolutely positioned panel below it.
+ *  Roots sort by last activity; subagent children nest under their parent with a
+ *  child marker, the subagent id, the role, and the parent identity. Every row
+ *  shows the resolved label, request count, and relative time inline. The
+ *  focused session carries a focused marker, the selected row an accent border
+ *  distinct from hover, and a rotation marker names what a compacted session
+ *  continued from. Clicking a row selects it; the page closes the panel. */
+function SessionPicker(props) {
+  const rows = props.rows || [];
+  const open = Boolean(props.open);
+  const selectedId = props.selectedId || null;
+  const focusedId = props.focusedId || null;
+  const trigger = _jsxs("button", {
+    "aria-expanded": open,
+    "aria-haspopup": "listbox",
+    "aria-label": "Select session",
+    className: "ctxmon-picker-trigger",
+    onClick: props.onToggle,
+    type: "button",
+    children: [
+      _jsx("span", { className: "ctxmon-picker-trigger-label", children: props.currentLabel || "Select session" }),
+      typeof props.currentCount === "number"
+        ? _jsx("span", { className: "ctxmon-picker-trigger-count", children: compact(props.currentCount) + " req" })
+        : null,
+      _jsx(Codicon, { name: "chevron-down" }),
+    ],
+  });
+  let panel = null;
+  if (open) {
+    const rowNodes = [];
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const isSelected = selectedId !== null && row.session_id === selectedId;
+      const isFocused = focusedId !== null && row.session_id === focusedId;
+      let className = "ctxmon-prow";
+      if (row.is_child) className += " ctxmon-prow-child";
+      if (isSelected) className += " ctxmon-prow-on";
+      rowNodes.push(_jsx("button", {
+        "aria-selected": isSelected,
+        className: className,
+        onClick: () => props.onSelect(row.session_id),
+        role: "option",
+        style: row.depth > 0 ? { marginLeft: row.depth * 16 } : undefined,
+        type: "button",
+        children: [
+          _jsx("span", { className: "ctxmon-label", children: row.label }),
+          row.is_child
+            ? _jsx("span", { className: "ctxmon-marker ctxmon-marker-child", children: "child" })
+            : null,
+          row.is_child && row.child_subagent_id
+            ? _jsx("span", { className: "ctxmon-muted ctxmon-mono", children: row.child_subagent_id })
+            : null,
+          row.is_child && row.child_role
+            ? _jsx("span", { className: "ctxmon-role", children: row.child_role })
+            : null,
+          row.is_child && row.parent_label
+            ? _jsx("span", { className: "ctxmon-muted", children: "of " + row.parent_label })
+            : null,
+          row.rotated
+            ? _jsx("span", { className: "ctxmon-marker ctxmon-marker-rotated", children: "rotated" })
+            : null,
+          row.rotated && row.predecessor_label
+            ? _jsx("span", { className: "ctxmon-muted", children: "from session " + row.predecessor_label })
+            : null,
+          isFocused
+            ? _jsx("span", { className: "ctxmon-marker ctxmon-marker-focused", children: "focused" })
+            : null,
+          _jsx("span", { className: "ctxmon-num", children: compact(row.request_count) + " req" }),
+          _jsx("span", { className: "ctxmon-time", children: row.rel_time }),
+        ],
+      }, row.session_id));
+    }
+    panel = _jsx("div", {
+      "aria-label": "Sessions",
+      className: "ctxmon-picker-panel",
+      role: "listbox",
+      children: rowNodes.length
+        ? rowNodes
+        : _jsx("div", { className: "ctxmon-muted", children: "No sessions yet." }),
+    });
+  }
+  return _jsxs("div", { className: "ctxmon-picker", children: [trigger, panel] });
+}
+
 // -- page --------------------------------------------------------------------
 
 function ContextMonitorPage() {
@@ -1805,6 +2035,7 @@ function ContextMonitorPage() {
   const [selectedRid, setSelectedRid] = useState(null);
   const [pinnedSid, setPinnedSid] = useState(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const toggleRef = useRef(null);
   const prevOpenRef = useRef(false);
   const lastSessionRef = useRef(null);
@@ -1846,8 +2077,16 @@ function ContextMonitorPage() {
   // Default selection: the last active captured session (the store sorts by
   // last_activity descending). An explicit pick from the selector pins.
   const sessions = (sessionsQ.data && sessionsQ.data.sessions) || [];
+  const rows = useMemo(() => sessionTree(sessions, titles), [sessionsQ.data, titles]);
   const session = pinnedSid ? findPinned(sessionsQ.data, pinnedSid) : (sessions.length ? sessions[0] : null);
   const sessionId = session ? session.session_id : null;
+  // The trigger carries the displayed session's grouped label and size.
+  let selectedRow = null;
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i].session_id === sessionId) { selectedRow = rows[i]; break; }
+  }
+  const currentLabel = selectedRow ? selectedRow.label : null;
+  const currentCount = selectedRow ? selectedRow.request_count : null;
   const children = childMap(sessionsQ.data);
   const focusedSession = resolveSession(sessionsQ.data, runtimeId, storedId);
   const focusedLabel = sessionLabel(titles, [runtimeId, storedId, focusedSession && focusedSession.session_id]);
@@ -1884,6 +2123,24 @@ function ContextMonitorPage() {
     }
     prevOpenRef.current = searchOpen;
   }, [searchOpen]);
+
+  useEffect(() => {
+    if (!pickerOpen || typeof document === "undefined") return undefined;
+    function onKey(event) {
+      if (event && event.key === "Escape") setPickerOpen(false);
+    }
+    function onDown(event) {
+      const target = event && event.target;
+      if (target && typeof target.closest === "function" && target.closest(".ctxmon-picker")) return;
+      setPickerOpen(false);
+    }
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onDown);
+    return function () {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onDown);
+    };
+  }, [pickerOpen]);
 
   /** Compaction link jump: pin the linked session and select the linked
    *  request. A cross-session jump parks the request in pendingSelectRef;
@@ -1946,16 +2203,16 @@ function ContextMonitorPage() {
   const header = _jsxs("div", { className: "ctxmon-header", children: [
     _jsx(Codicon, { name: "eye" }),
     _jsx("span", { className: "ctxmon-title", children: "Context Monitor" }),
-    sessions.length
-      ? _jsx("select", {
-          className: "ctxmon-select",
-          "aria-label": "Session",
-          onChange: (event) => setPinnedSid(event.target.value),
-          value: sessionId || "",
-          children: sessions.map((entry) => _jsx("option", {
-            value: entry.session_id,
-            children: sessionOptionLabel(entry, titles, focusedSession ? focusedSession.session_id : null, children),
-          }, entry.session_id)),
+    rows.length
+      ? _jsx(SessionPicker, {
+          currentCount: currentCount,
+          currentLabel: currentLabel,
+          focusedId: focusedSession ? focusedSession.session_id : null,
+          onToggle: () => setPickerOpen(!pickerOpen),
+          onSelect: (sid) => { setPinnedSid(sid); setPickerOpen(false); },
+          open: pickerOpen,
+          rows: rows,
+          selectedId: sessionId,
         })
       : null,
     pinnedSid
@@ -2140,6 +2397,7 @@ export const __test = {
   SearchPanel,
   SectionsPanel,
   SegmentBar,
+  SessionPicker,
   StatusChip,
   SummaryBand,
   ToolsPanel,
@@ -2161,12 +2419,14 @@ export const __test = {
   fmtDuration,
   fmtStamp,
   fmtTime,
+  groupTitle,
   hslToHex,
   hslToRgb,
   messageChars,
   messageMarker,
   qs,
   rawSharePercent,
+  relTime,
   resolveSession,
   rgbLuminance,
   roleClass,
@@ -2174,6 +2434,7 @@ export const __test = {
   sequenceSegments,
   sessionIdShape,
   sessionLabel,
+  sessionTree,
   sharePercent,
   sortedTools,
   sparkData,

@@ -3,7 +3,8 @@
 // Runs desktop/plugin.js (copied here by tests/test_desktop_js.py) against
 // stub @hermes/plugin-sdk and react packages in tests/js/node_modules.
 // Checks: registration shape, palette navigation, pure logic, session
-// mapping, title mapping, chronological numbering, the inline attempt facts,
+// mapping, title mapping, the grouped session picker, chronological
+// numbering, the inline attempt facts,
 // the aux chip, the usage bar helpers and render, the ordered sequence bar,
 // the window scaling math and its displayed==focused gate, the segment hover
 // controller and segment bar, the delta chip and sparkline helpers, the
@@ -1275,6 +1276,221 @@ check('page renders notices for a disabled backend', () => {
   const tree = __test.ContextMonitorPage();
   const text = JSON.stringify(tree);
   assert(text.indexOf('backend unavailable') >= 0, 'backend notice missing');
+});
+
+// -- session picker -----------------------------------------------------------
+
+const PICKER_NOW = 1767960000;
+const PICKER_ROOT_A = '20261210_090000_aaaa11';
+const PICKER_ROOT_B = '20261209_080000_bb2222';
+const PICKER_PRE = '20261208_070000_cc3333';
+const PICKER_CHILD_A = 'bg_child0001';
+const PICKER_CHILD_B = 'bg_child0002';
+
+// The frozen /sessions shape: parent_session_id, child_subagent_id,
+// child_role, children, and lineage on each row. The last row is an empty
+// compression row that the picker must exclude.
+const pickerSessions = [
+  {
+    session_id: PICKER_ROOT_A, request_count: 12, first_seen: PICKER_NOW - 40000,
+    last_activity: PICKER_NOW - 300, parent_session_id: null,
+    child_subagent_id: null, child_role: null,
+    children: [PICKER_CHILD_A], lineage: [PICKER_ROOT_A],
+  },
+  {
+    session_id: PICKER_CHILD_A, request_count: 3, first_seen: PICKER_NOW - 20000,
+    last_activity: PICKER_NOW - 600, parent_session_id: PICKER_ROOT_A,
+    child_subagent_id: 'sub_7', child_role: 'reviewer',
+    children: [], lineage: [PICKER_CHILD_A],
+  },
+  {
+    session_id: PICKER_ROOT_B, request_count: 40, first_seen: PICKER_NOW - 90000,
+    last_activity: PICKER_NOW - 7200, parent_session_id: null,
+    child_subagent_id: null, child_role: null,
+    children: [PICKER_CHILD_B], lineage: [PICKER_PRE, PICKER_ROOT_B],
+  },
+  {
+    session_id: PICKER_CHILD_B, request_count: 5, first_seen: PICKER_NOW - 30000,
+    last_activity: PICKER_NOW - 1800, parent_session_id: PICKER_ROOT_B,
+    child_subagent_id: 'sub_9', child_role: 'worker',
+    children: [], lineage: [PICKER_CHILD_B],
+  },
+  {
+    session_id: '', request_count: 1, first_seen: PICKER_NOW - 100,
+    last_activity: PICKER_NOW - 100, parent_session_id: null,
+    children: [], lineage: [''],
+  },
+];
+const pickerTitles = {
+  [PICKER_PRE]: 'Legacy convo',
+  [PICKER_ROOT_A]: 'Deploy plan',
+};
+
+check('groupTitle inherits titles across the compaction lineage', () => {
+  const t = __test;
+  // Own title wins, even over an older titled lineage member.
+  assert.strictEqual(t.groupTitle([PICKER_ROOT_A], pickerTitles, PICKER_ROOT_A), 'Deploy plan');
+  assert.strictEqual(t.groupTitle([PICKER_PRE, PICKER_ROOT_A], pickerTitles, PICKER_ROOT_A), 'Deploy plan');
+  // No own title: the first titled lineage member wins, oldest first.
+  assert.strictEqual(t.groupTitle([PICKER_PRE, 'untitled_x'], pickerTitles, 'untitled_x'), 'Legacy convo');
+  assert.strictEqual(t.groupTitle([PICKER_PRE, PICKER_ROOT_A], pickerTitles, 'untitled_x'), 'Legacy convo');
+  // No titled member: null.
+  assert.strictEqual(t.groupTitle([PICKER_ROOT_A], {}, PICKER_ROOT_A), null);
+  // Defensive: a missing lineage still honors the own title.
+  assert.strictEqual(t.groupTitle(null, pickerTitles, PICKER_ROOT_A), 'Deploy plan');
+  assert.strictEqual(t.groupTitle(undefined, pickerTitles, 'untitled_x'), null);
+});
+
+check('relTime formats relative last-activity labels', () => {
+  const t = __test;
+  assert.strictEqual(t.relTime(PICKER_NOW - 30, PICKER_NOW), 'just now');
+  assert.strictEqual(t.relTime(PICKER_NOW - 300, PICKER_NOW), '5m ago');
+  assert.strictEqual(t.relTime(PICKER_NOW - 3599, PICKER_NOW), '59m ago');
+  assert.strictEqual(t.relTime(PICKER_NOW - 3600, PICKER_NOW), '1h ago');
+  assert.strictEqual(t.relTime(PICKER_NOW - 7200, PICKER_NOW), '2h ago');
+  assert.strictEqual(t.relTime(PICKER_NOW - 86399, PICKER_NOW), '23h ago');
+  assert.strictEqual(t.relTime(PICKER_NOW - 86400, PICKER_NOW), '1d ago');
+  assert.strictEqual(t.relTime(PICKER_NOW - 259200, PICKER_NOW), '3d ago');
+  assert.strictEqual(t.relTime(PICKER_NOW + 100, PICKER_NOW), 'just now', 'a future stamp clamps to now');
+  assert.strictEqual(t.relTime(null, PICKER_NOW), '');
+  assert.strictEqual(t.relTime('x', PICKER_NOW), '');
+  assert.strictEqual(t.relTime(NaN, PICKER_NOW), '');
+});
+
+check('sessionTree nests children under parents and skips empty rows', () => {
+  const t = __test;
+  const rows = t.sessionTree(pickerSessions, pickerTitles, PICKER_NOW);
+  assert.strictEqual(rows.length, 4, 'the empty session_id row is excluded');
+  // Roots sort by last activity descending, each root before its children.
+  assert.strictEqual(rows[0].session_id, PICKER_ROOT_A);
+  assert.strictEqual(rows[0].depth, 0);
+  assert.strictEqual(rows[0].is_child, false);
+  assert.strictEqual(rows[0].label, 'Deploy plan');
+  assert.strictEqual(rows[0].title, 'Deploy plan');
+  assert.strictEqual(rows[0].request_count, 12);
+  assert.strictEqual(rows[0].rel_time, '5m ago');
+  assert.strictEqual(rows[0].rotated, false);
+  // The child nests directly under its parent and carries the child facts.
+  assert.strictEqual(rows[1].session_id, PICKER_CHILD_A);
+  assert.strictEqual(rows[1].depth, 1);
+  assert.strictEqual(rows[1].is_child, true);
+  assert.strictEqual(rows[1].parent_session_id, PICKER_ROOT_A);
+  assert.strictEqual(rows[1].child_subagent_id, 'sub_7');
+  assert.strictEqual(rows[1].child_role, 'reviewer');
+  assert.strictEqual(rows[1].parent_label, 'Deploy plan');
+  assert.strictEqual(rows[1].request_count, 3);
+  assert.strictEqual(rows[1].rel_time, '10m ago');
+  // The rotated root inherits its predecessor's title and names the predecessor.
+  assert.strictEqual(rows[2].session_id, PICKER_ROOT_B);
+  assert.strictEqual(rows[2].depth, 0);
+  assert.strictEqual(rows[2].rotated, true);
+  assert.strictEqual(rows[2].predecessor_label, 'cc3333');
+  assert.strictEqual(rows[2].title, 'Legacy convo');
+  assert.strictEqual(rows[2].label, 'Legacy convo');
+  assert.strictEqual(rows[2].request_count, 40);
+  assert.strictEqual(rows[2].rel_time, '2h ago');
+  // The second child nests under the rotated parent.
+  assert.strictEqual(rows[3].session_id, PICKER_CHILD_B);
+  assert.strictEqual(rows[3].depth, 1);
+  assert.strictEqual(rows[3].parent_label, 'Legacy convo');
+  assert.strictEqual(rows[3].rel_time, '30m ago');
+  for (let i = 0; i < rows.length; i++) {
+    assert(rows[i].session_id !== '', 'empty rows must be excluded');
+    assert.strictEqual(typeof rows[i].request_count, 'number', 'request count on every row');
+    assert(typeof rows[i].rel_time === 'string' && rows[i].rel_time.length > 0, 'relative time on every row');
+  }
+  // Defensive: an older backend without the new keys never crashes the tree.
+  const legacy = t.sessionTree([
+    { session_id: 'legacy_1', request_count: 2, last_activity: PICKER_NOW - 60 },
+    { session_id: '', request_count: 0, last_activity: PICKER_NOW },
+  ], {}, PICKER_NOW);
+  assert.strictEqual(legacy.length, 1, 'legacy rows render without the new keys');
+  assert.strictEqual(legacy[0].rel_time, '1m ago');
+  assert.strictEqual(legacy[0].rotated, false);
+  assert.strictEqual(legacy[0].is_child, false);
+  assert.deepStrictEqual(t.sessionTree(null, null, PICKER_NOW), []);
+});
+
+check('SessionPicker renders the trigger, the panel, and row selection', () => {
+  const t = __test;
+  const rows = t.sessionTree(pickerSessions, pickerTitles, PICKER_NOW);
+  const calls = [];
+  const onSelect = (sid) => calls.push(sid);
+  const props = {
+    currentCount: 12,
+    currentLabel: 'Deploy plan',
+    focusedId: PICKER_ROOT_A,
+    onToggle: () => {},
+    onSelect: onSelect,
+    rows: rows,
+    selectedId: PICKER_ROOT_A,
+  };
+  // Closed: the trigger only, no panel.
+  const closed = t.SessionPicker(Object.assign({ open: false }, props));
+  assert(JSON.stringify(closed).indexOf('ctxmon-picker-trigger') >= 0, 'trigger missing');
+  assert(JSON.stringify(closed).indexOf('ctxmon-picker-panel') < 0, 'no panel while closed');
+  const closedTriggers = collectRows(closed, [], 'ctxmon-picker-trigger');
+  assert.strictEqual(closedTriggers.length, 1, 'one trigger');
+  assert.strictEqual(closedTriggers[0].props['aria-expanded'], false, 'trigger collapsed while closed');
+  assert.strictEqual(closedTriggers[0].props['aria-haspopup'], 'listbox', 'trigger carries listbox semantics');
+  assert(JSON.stringify(closedTriggers[0]).indexOf('Deploy plan') >= 0, 'trigger shows the current label');
+  assert(JSON.stringify(closedTriggers[0]).indexOf('12 req') >= 0, 'trigger shows the request count');
+  // Open: the panel lists one option row per session.
+  const openTree = t.SessionPicker(Object.assign({ open: true }, props));
+  const openText = JSON.stringify(openTree);
+  assert(openText.indexOf('ctxmon-picker-panel') >= 0, 'panel missing while open');
+  assert(openText.indexOf('listbox') >= 0, 'panel carries the listbox role');
+  const openTriggers = collectRows(openTree, [], 'ctxmon-picker-trigger');
+  assert.strictEqual(openTriggers[0].props['aria-expanded'], true, 'trigger expanded while open');
+  const rowButtons = collectRows(openTree, [], 'ctxmon-prow');
+  assert.strictEqual(rowButtons.length, 4, 'one row per session');
+  assert.strictEqual(typeof rowButtons[0].props.onClick, 'function', 'row selection stays wired');
+  // The root row carries the focused marker and the selected state.
+  const rootText = JSON.stringify(rowButtons[0]);
+  assert(rootText.indexOf('ctxmon-marker-focused') >= 0, 'focused marker missing');
+  assert(rowButtons[0].props.className.indexOf('ctxmon-prow-on') >= 0, 'selected state missing');
+  assert(rootText.indexOf('12 req') >= 0, 'row request count missing');
+  assert(rootText.indexOf('5m ago') >= 0, 'row relative time missing');
+  // The child row carries the child marker, subagent id, role, and parent.
+  const childText = JSON.stringify(rowButtons[1]);
+  assert(rowButtons[1].props.className.indexOf('ctxmon-prow-child') >= 0, 'child row class missing');
+  assert(childText.indexOf('ctxmon-marker-child') >= 0, 'child marker missing');
+  assert(childText.indexOf('sub_7') >= 0, 'child subagent id missing');
+  assert(childText.indexOf('reviewer') >= 0, 'child role missing');
+  assert(childText.indexOf('of Deploy plan') >= 0, 'parent identity missing');
+  // The rotated row names what it continued from.
+  const rotatedText = JSON.stringify(rowButtons[2]);
+  assert(rotatedText.indexOf('ctxmon-marker-rotated') >= 0, 'rotation marker missing');
+  assert(rotatedText.indexOf('from session cc3333') >= 0, 'predecessor missing');
+  // Selecting a row calls the select callback with that row's id.
+  for (let i = 0; i < rowButtons.length; i++) rowButtons[i].props.onClick();
+  assert.deepStrictEqual(calls, [PICKER_ROOT_A, PICKER_CHILD_A, PICKER_ROOT_B, PICKER_CHILD_B],
+    'each row selects its session');
+});
+
+check('page ships the grouped session picker in the header', () => {
+  host.state.focusedSessionId.set(PICKER_ROOT_A);
+  host.state.focusedSessionProfile.set('default');
+  globalThis.__CTXMON_QUERIES = {
+    'hermes-context-monitor:health': {
+      data: { capture_enabled: true, store: { requests: 2, payload_bytes: 10 } },
+      error: null,
+    },
+    'hermes-context-monitor:sessions': { data: { sessions: pickerSessions, links: [] }, error: null },
+    'hermes-context-monitor:titles:default': {
+      data: { sessions: [{ id: PICKER_PRE, title: 'Legacy convo' }, { id: PICKER_ROOT_A, title: 'Deploy plan' }] },
+      error: null,
+    },
+  };
+  const tree = __test.ContextMonitorPage();
+  const pickerNode = findNode(tree, 'SessionPicker');
+  assert(pickerNode !== undefined, 'session picker missing from the page');
+  assert.strictEqual(pickerNode.props.open, false, 'the picker starts closed');
+  assert.strictEqual(pickerNode.props.rows.length, 4, 'the picker carries the grouped rows');
+  assert.strictEqual(pickerNode.props.selectedId, PICKER_ROOT_A, 'the default selection is the last active session');
+  assert.strictEqual(pickerNode.props.focusedId, PICKER_ROOT_A, 'the focused session is marked');
+  const text = JSON.stringify(tree);
+  assert(text.indexOf('"type":"select"') < 0, 'the flat native select must be gone');
 });
 
 check('summary band degrades to one caption line', () => {
