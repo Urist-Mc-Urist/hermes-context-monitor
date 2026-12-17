@@ -23,6 +23,32 @@ schemas and the kwargs copy drop while messages and the prompt survive. The
 record flags it and the Tools panel names the gap. Raise the env var in the
 gateway to lift the cap.
 
+## Notice: the hook payload cap
+
+The host sanitizer caps the hook's request payload at 50,000 encoded chars by
+default. Past that cap the whole payload becomes a `_truncated` marker, so a
+capture loses its tool schemas and its kwargs copy. Messages, the system
+prompt, counts, usage, and errors ride as their own fields and never drop.
+An affected record sets the `truncated` flag and the Tools panel names the
+gap, so a missing schema is never silent.
+
+Measured on 2026-12-17: the default fired at 133,118 encoded chars and the
+largest stored payload was 479,626. Lift the cap with the command below. It
+writes a systemd drop-in for the gateway unit, reloads, and restarts it. The
+restart interrupts live agent sessions, so run it when nothing is mid-turn.
+
+```bash
+mkdir -p ~/.config/systemd/user/hermes-gateway.service.d \
+  && printf '[Service]\nEnvironment=HERMES_PLUGIN_PAYLOAD_MAX_CHARS=5000000\n' \
+     > ~/.config/systemd/user/hermes-gateway.service.d/override.conf \
+  && systemctl --user daemon-reload \
+  && systemctl --user restart hermes-gateway
+```
+
+5,000,000 covers ten times the observed maximum. Any value above your largest
+expected conversation works; the cap is read from the gateway process
+environment on every hook call.
+
 ## Panels
 
 - A summary band with live context KPIs and a token growth sparkline.
