@@ -117,10 +117,15 @@ const PLUGIN_CSS = `
 .ctxmon-picker-trigger-count { flex: none; color: var(--ui-text-tertiary); font-size: 0.6875rem; }
 .ctxmon-picker-panel { position: absolute; top: calc(100% + 4px); left: 0; z-index: 25; display: flex; flex-direction: column; gap: 2px; min-width: 280px; max-width: 360px; max-height: 320px; overflow-y: auto; border: 1px solid var(--dt-border); border-radius: 8px; background: var(--ui-bg-elevated, var(--ui-bg-card)); padding: 4px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25); color-scheme: light; }
 .ctxmon-prow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; width: 100%; padding: 4px 8px; border: 1px solid transparent; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 0.75rem; text-align: left; cursor: pointer; min-width: 0; }
+.ctxmon-prow-member { background: color-mix(in srgb, var(--ui-purple, #9e94d5) 7%, transparent); }
+.ctxmon-prow-child { background: color-mix(in srgb, var(--ui-blue, #0053fd) 8%, transparent); }
 .ctxmon-prow:hover { background: var(--chrome-action-hover); }
 .ctxmon-prow-on { background: var(--chrome-action-hover); border-color: var(--ui-accent); }
+.ctxmon-pgroup-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; padding: 6px 8px 2px; font-size: 0.625rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ui-text-tertiary); }
+.ctxmon-pgroup-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ctxmon-pgroup-count { flex: none; }
 .ctxmon-marker-child { background: var(--ui-bg-tertiary); background: color-mix(in srgb, var(--ui-blue, #0053fd) 16%, transparent); }
-.ctxmon-marker-rotated { background: var(--ui-bg-tertiary); background: color-mix(in srgb, var(--ui-purple, #9e94d5) 18%, transparent); }
+.ctxmon-marker-branch { background: var(--ui-bg-tertiary); background: color-mix(in srgb, var(--ui-purple, #9e94d5) 18%, transparent); }
 .ctxmon-marker-focused { background: var(--ui-bg-tertiary); background: color-mix(in srgb, var(--ui-green, #1f8a65) 18%, transparent); }
 .dark .ctxmon-picker-trigger, .dark .ctxmon-picker-panel, .dark .ctxmon-input { color-scheme: dark; }
 .ctxmon-link { border: 0; background: none; color: var(--ui-accent); font-size: 0.75rem; cursor: pointer; padding: 0; }
@@ -906,11 +911,16 @@ function activityOf(session) {
 }
 
 /** One picker row for a session: the resolved label, request count, relative
- *  time, and the child and rotation facts the picker renders. */
-function buildPickerRow(entry, titles, nowEpoch, depth, byId) {
+ *  time, and the child, rotation, and lineage-group facts the picker renders.
+ *  A row inside a lineage group carries the group fields and shows its id
+ *  segment as the label, because the group header states the title. */
+function buildPickerRow(entry, titles, nowEpoch, depth, byId, group) {
   const lineage = Array.isArray(entry.lineage) && entry.lineage.length ? entry.lineage : [entry.session_id];
   const title = groupTitle(lineage, titles, entry.session_id);
-  const label = title || (lastSegment(entry.session_id) || entry.session_id);
+  const isMember = Boolean(group);
+  const label = isMember
+    ? (lastSegment(entry.session_id) || entry.session_id)
+    : (title || (lastSegment(entry.session_id) || entry.session_id));
   const parentId = entry.parent_session_id || null;
   let parentLabel = null;
   if (parentId) {
@@ -938,15 +948,23 @@ function buildPickerRow(entry, titles, nowEpoch, depth, byId) {
     parent_label: parentLabel,
     rotated: rotation.rotated,
     predecessor_label: rotation.predecessorLabel,
+    group_id: group ? group.id : null,
+    group_label: group ? group.label : null,
+    group_size: group ? group.size : 0,
+    is_group_first: group ? Boolean(group.first) : false,
+    is_member: isMember,
   };
 }
 
-/** Ordered picker rows. Root sessions sort by last activity descending; each
- *  parent's children nest directly beneath it, also by last activity
- *  descending. Rows with an empty session_id (compression or aux) are skipped.
- *  Missing new keys degrade defensively: absent lineage means [session_id],
- *  absent children mean [], absent parent fields mean null, so an older
- *  backend never crashes the picker. nowEpoch overrides the clock for tests. */
+/** Ordered picker rows with visible hierarchy. Roots sort by last activity
+ *  descending. A root whose compaction lineage names two or more present
+ *  roots becomes a group: the members chain oldest first under one header,
+ *  and the group ranks by its newest member's activity. Subagent children
+ *  nest directly beneath the row they belong to. Rows with an empty
+ *  session_id are skipped. Missing keys degrade defensively: absent lineage
+ *  means [session_id], and a lineage naming an absent member degrades to a
+ *  standalone row, so an older backend never crashes the picker. nowEpoch
+ *  overrides the clock for tests. */
 function sessionTree(sessions, titles, nowEpoch) {
   const list = Array.isArray(sessions) ? sessions : [];
   const byId = {};
@@ -971,18 +989,95 @@ function sessionTree(sessions, titles, nowEpoch) {
     }
   }
   const byActivity = function (a, b) { return activityOf(byId[b]) - activityOf(byId[a]); };
-  rootIds.sort(byActivity);
+  const isRoot = function (id) {
+    const parentId = byId[id].parent_session_id || null;
+    return !(parentId && parentId !== id && byId[parentId]);
+  };
+  // Lineage groups among roots. The first root of a component claims every
+  // present root of that lineage; a lineage naming fewer than two present
+  // roots degrades to a standalone row.
+  const claimed = {};
+  const groups = {};
+  const entries = [];
+  for (let i = 0; i < rootIds.length; i++) {
+    const id = rootIds[i];
+    if (claimed[id]) continue;
+    const entry = byId[id];
+    const lineage = Array.isArray(entry.lineage) && entry.lineage.length ? entry.lineage : [id];
+    const members = [];
+    if (lineage.length > 1) {
+      const seenMid = {};
+      for (let j = 0; j < lineage.length; j++) {
+        const mid = lineage[j];
+        if (typeof mid !== "string" || mid === "" || seenMid[mid]) continue;
+        if (!byId[mid] || !isRoot(mid) || claimed[mid]) continue;
+        seenMid[mid] = true;
+        members.push(mid);
+      }
+    }
+    if (members.indexOf(id) !== -1 && members.length > 1) {
+      const key = lineage.join("|");
+      for (let m = 0; m < members.length; m++) claimed[members[m]] = true;
+      if (!groups[key]) {
+        let activity = 0;
+        for (let m = 0; m < members.length; m++) {
+          activity = Math.max(activity, activityOf(byId[members[m]]));
+        }
+        const newest = members[members.length - 1];
+        groups[key] = {
+          id: key,
+          members: members,
+          activity: activity,
+          label: groupTitle(lineage, titles, newest) || (lastSegment(members[0]) || members[0]),
+          size: members.length,
+        };
+        entries.push({ kind: "group", key: key });
+        continue;
+      }
+    }
+    claimed[id] = true;
+    entries.push({ kind: "single", id: id });
+  }
+  entries.sort(function (a, b) {
+    const av = a.kind === "group" ? groups[a.key].activity : activityOf(byId[a.id]);
+    const bv = b.kind === "group" ? groups[b.key].activity : activityOf(byId[b.id]);
+    return bv - av;
+  });
   const rows = [];
   const seen = {};
-  function emit(id, depth) {
-    if (seen[id]) return;
-    seen[id] = true;
-    rows.push(buildPickerRow(byId[id], titles, nowEpoch, depth, byId));
-    const kids = childIdsOf[id] || [];
+  function emitChildren(parentId, depth) {
+    const kids = childIdsOf[parentId] || [];
     kids.sort(byActivity);
-    for (let j = 0; j < kids.length; j++) emit(kids[j], depth + 1);
+    for (let j = 0; j < kids.length; j++) {
+      const kid = kids[j];
+      if (seen[kid]) continue;
+      seen[kid] = true;
+      rows.push(buildPickerRow(byId[kid], titles, nowEpoch, depth, byId, null));
+      emitChildren(kid, depth + 1);
+    }
   }
-  for (let i = 0; i < rootIds.length; i++) emit(rootIds[i], 0);
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (entry.kind === "single") {
+      if (!seen[entry.id]) {
+        seen[entry.id] = true;
+        rows.push(buildPickerRow(byId[entry.id], titles, nowEpoch, 0, byId, null));
+      }
+      emitChildren(entry.id, 1);
+    } else {
+      const group = groups[entry.key];
+      for (let m = 0; m < group.members.length; m++) {
+        const mid = group.members[m];
+        if (!seen[mid]) {
+          seen[mid] = true;
+          rows.push(buildPickerRow(byId[mid], titles, nowEpoch, 1, byId, {
+            id: group.id, label: group.label, size: group.size, first: m === 0,
+          }));
+        }
+        emitChildren(mid, 2);
+      }
+    }
+  }
   return rows;
 }
 
@@ -1939,13 +2034,16 @@ function SearchPanel(props) {
 // -- session picker --------------------------------------------------------------
 
 /** The grouped session picker: a button trigger carrying the current label,
- *  request count, and caret that opens an absolutely positioned panel below it.
- *  Roots sort by last activity; subagent children nest under their parent with a
- *  child marker, the subagent id, the role, and the parent identity. Every row
- *  shows the resolved label, request count, and relative time inline. The
- *  focused session carries a focused marker, the selected row an accent border
- *  distinct from hover, and a rotation marker names what a compacted session
- *  continued from. Clicking a row selects it; the page closes the panel. */
+ *  request count, and caret that opens an absolutely positioned panel below
+ *  it. A compaction lineage renders as one group: an uppercase header states
+ *  the conversation title and the member count, then the members chain oldest
+ *  first, each continuation marked with an arrow on a purple tint. A lineage
+ *  naming an absent member degrades to a standalone row with a branch pill.
+ *  Subagent children nest beneath the row they belong to on a blue tint, with
+ *  a child marker, the subagent id, the role, and the parent identity. Every
+ *  row shows the request count and relative time inline. The focused session
+ *  carries a focused marker; the selected row an accent border distinct from
+ *  hover. Clicking a row selects it; the page closes the panel. */
 function SessionPicker(props) {
   const rows = props.rows || [];
   const open = Boolean(props.open);
@@ -1971,9 +2069,19 @@ function SessionPicker(props) {
     const rowNodes = [];
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
+      if (row.is_group_first) {
+        rowNodes.push(_jsxs("div", {
+          className: "ctxmon-pgroup-head",
+          children: [
+            _jsx("span", { className: "ctxmon-pgroup-title", children: row.group_label }),
+            _jsx("span", { className: "ctxmon-pgroup-count", children: row.group_size + " sessions" }),
+          ],
+        }, "group-" + row.group_id));
+      }
       const isSelected = selectedId !== null && row.session_id === selectedId;
       const isFocused = focusedId !== null && row.session_id === focusedId;
       let className = "ctxmon-prow";
+      if (row.is_member) className += " ctxmon-prow-member";
       if (row.is_child) className += " ctxmon-prow-child";
       if (isSelected) className += " ctxmon-prow-on";
       rowNodes.push(_jsx("button", {
@@ -1981,10 +2089,16 @@ function SessionPicker(props) {
         className: className,
         onClick: () => props.onSelect(row.session_id),
         role: "option",
-        style: row.depth > 0 ? { marginLeft: row.depth * 16 } : undefined,
+        style: row.depth > 0 ? { marginLeft: row.depth * 14 } : undefined,
         type: "button",
         children: [
-          _jsx("span", { className: "ctxmon-label", children: row.label }),
+          row.is_member && !row.is_group_first
+            ? _jsx("span", { "aria-hidden": "true", className: "ctxmon-muted ctxmon-mono", children: "↳" })
+            : null,
+          _jsx("span", {
+            className: row.is_member ? "ctxmon-label ctxmon-mono" : "ctxmon-label",
+            children: row.label,
+          }),
           row.is_child
             ? _jsx("span", { className: "ctxmon-marker ctxmon-marker-child", children: "child" })
             : null,
@@ -1997,10 +2111,10 @@ function SessionPicker(props) {
           row.is_child && row.parent_label
             ? _jsx("span", { className: "ctxmon-muted", children: "of " + row.parent_label })
             : null,
-          row.rotated
-            ? _jsx("span", { className: "ctxmon-marker ctxmon-marker-rotated", children: "rotated" })
+          row.rotated && !row.is_member
+            ? _jsx("span", { className: "ctxmon-marker ctxmon-marker-branch", children: "branch" })
             : null,
-          row.rotated && row.predecessor_label
+          row.rotated && !row.is_member && row.predecessor_label
             ? _jsx("span", { className: "ctxmon-muted", children: "from session " + row.predecessor_label })
             : null,
           isFocused
@@ -2080,12 +2194,13 @@ function ContextMonitorPage() {
   const rows = useMemo(() => sessionTree(sessions, titles), [sessionsQ.data, titles]);
   const session = pinnedSid ? findPinned(sessionsQ.data, pinnedSid) : (sessions.length ? sessions[0] : null);
   const sessionId = session ? session.session_id : null;
-  // The trigger carries the displayed session's grouped label and size.
+  // The trigger carries the displayed session's conversation title, falling
+  // back to the row label, plus its request count.
   let selectedRow = null;
   for (let i = 0; i < rows.length; i++) {
     if (rows[i].session_id === sessionId) { selectedRow = rows[i]; break; }
   }
-  const currentLabel = selectedRow ? selectedRow.label : null;
+  const currentLabel = selectedRow ? (selectedRow.title || selectedRow.label) : null;
   const currentCount = selectedRow ? selectedRow.request_count : null;
   const children = childMap(sessionsQ.data);
   const focusedSession = resolveSession(sessionsQ.data, runtimeId, storedId);

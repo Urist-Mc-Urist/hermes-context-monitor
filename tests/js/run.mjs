@@ -1022,6 +1022,23 @@ function collectRows(node, out, prefix) {
   return out;
 }
 
+// Like collectRows but for any node type carrying the class prefix, so
+// header divs and other non-button chrome can be asserted on too.
+function collectNodes(node, out, prefix) {
+  if (node === null || node === undefined || node === false || node === true) return out;
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) collectNodes(node[i], out, prefix);
+    return out;
+  }
+  if (typeof node !== 'object' || !node.type) return out;
+  const props = node.props || {};
+  if (typeof props.className === 'string' && props.className.indexOf(prefix) === 0) {
+    out.push(node);
+  }
+  collectNodes(props.children, out, prefix);
+  return out;
+}
+
 check('row ribbons match the header bar segment colors', () => {
   const t = __test;
   const detail = {
@@ -1288,8 +1305,9 @@ const PICKER_CHILD_A = 'bg_child0001';
 const PICKER_CHILD_B = 'bg_child0002';
 
 // The frozen /sessions shape: parent_session_id, child_subagent_id,
-// child_role, children, and lineage on each row. The last row is an empty
-// compression row that the picker must exclude.
+// child_role, children, and lineage on each row. ROOT_B and PRE share a
+// compaction lineage, so the picker must chain them as one group. The last
+// row is an empty compression row that the picker must exclude.
 const pickerSessions = [
   {
     session_id: PICKER_ROOT_A, request_count: 12, first_seen: PICKER_NOW - 40000,
@@ -1302,6 +1320,12 @@ const pickerSessions = [
     last_activity: PICKER_NOW - 600, parent_session_id: PICKER_ROOT_A,
     child_subagent_id: 'sub_7', child_role: 'reviewer',
     children: [], lineage: [PICKER_CHILD_A],
+  },
+  {
+    session_id: PICKER_PRE, request_count: 8, first_seen: PICKER_NOW - 120000,
+    last_activity: PICKER_NOW - 90000, parent_session_id: null,
+    child_subagent_id: null, child_role: null,
+    children: [], lineage: [PICKER_PRE, PICKER_ROOT_B],
   },
   {
     session_id: PICKER_ROOT_B, request_count: 40, first_seen: PICKER_NOW - 90000,
@@ -1357,19 +1381,22 @@ check('relTime formats relative last-activity labels', () => {
   assert.strictEqual(t.relTime(NaN, PICKER_NOW), '');
 });
 
-check('sessionTree nests children under parents and skips empty rows', () => {
+check('sessionTree nests children under parents and chains lineage groups', () => {
   const t = __test;
   const rows = t.sessionTree(pickerSessions, pickerTitles, PICKER_NOW);
-  assert.strictEqual(rows.length, 4, 'the empty session_id row is excluded');
-  // Roots sort by last activity descending, each root before its children.
+  assert.strictEqual(rows.length, 5, 'the empty session_id row is excluded');
+  // The standalone root leads by recency and carries the resolved title.
   assert.strictEqual(rows[0].session_id, PICKER_ROOT_A);
   assert.strictEqual(rows[0].depth, 0);
   assert.strictEqual(rows[0].is_child, false);
+  assert.strictEqual(rows[0].is_member, false);
   assert.strictEqual(rows[0].label, 'Deploy plan');
   assert.strictEqual(rows[0].title, 'Deploy plan');
   assert.strictEqual(rows[0].request_count, 12);
   assert.strictEqual(rows[0].rel_time, '5m ago');
   assert.strictEqual(rows[0].rotated, false);
+  assert.strictEqual(rows[0].group_id, null);
+  assert.strictEqual(rows[0].group_size, 0);
   // The child nests directly under its parent and carries the child facts.
   assert.strictEqual(rows[1].session_id, PICKER_CHILD_A);
   assert.strictEqual(rows[1].depth, 1);
@@ -1380,20 +1407,36 @@ check('sessionTree nests children under parents and skips empty rows', () => {
   assert.strictEqual(rows[1].parent_label, 'Deploy plan');
   assert.strictEqual(rows[1].request_count, 3);
   assert.strictEqual(rows[1].rel_time, '10m ago');
-  // The rotated root inherits its predecessor's title and names the predecessor.
-  assert.strictEqual(rows[2].session_id, PICKER_ROOT_B);
-  assert.strictEqual(rows[2].depth, 0);
-  assert.strictEqual(rows[2].rotated, true);
-  assert.strictEqual(rows[2].predecessor_label, 'cc3333');
+  // The lineage group chains oldest first under the shared title.
+  assert.strictEqual(rows[2].session_id, PICKER_PRE);
+  assert.strictEqual(rows[2].depth, 1);
+  assert.strictEqual(rows[2].is_member, true);
+  assert.strictEqual(rows[2].is_group_first, true);
+  assert.strictEqual(rows[2].group_size, 2);
+  assert.strictEqual(rows[2].group_label, 'Legacy convo');
+  assert.strictEqual(rows[2].label, 'cc3333');
   assert.strictEqual(rows[2].title, 'Legacy convo');
-  assert.strictEqual(rows[2].label, 'Legacy convo');
-  assert.strictEqual(rows[2].request_count, 40);
-  assert.strictEqual(rows[2].rel_time, '2h ago');
-  // The second child nests under the rotated parent.
-  assert.strictEqual(rows[3].session_id, PICKER_CHILD_B);
+  assert.strictEqual(rows[2].request_count, 8);
+  assert.strictEqual(rows[2].rel_time, '1d ago');
+  // The successor follows, keeps the inherited title, and names its predecessor.
+  assert.strictEqual(rows[3].session_id, PICKER_ROOT_B);
   assert.strictEqual(rows[3].depth, 1);
-  assert.strictEqual(rows[3].parent_label, 'Legacy convo');
-  assert.strictEqual(rows[3].rel_time, '30m ago');
+  assert.strictEqual(rows[3].is_member, true);
+  assert.strictEqual(rows[3].is_group_first, false);
+  assert.strictEqual(rows[3].rotated, true);
+  assert.strictEqual(rows[3].predecessor_label, 'cc3333');
+  assert.strictEqual(rows[3].title, 'Legacy convo');
+  assert.strictEqual(rows[3].label, 'bb2222');
+  assert.strictEqual(rows[3].request_count, 40);
+  assert.strictEqual(rows[3].rel_time, '2h ago');
+  assert.strictEqual(rows[2].group_id, rows[3].group_id, 'both members share the group key');
+  assert(typeof rows[2].group_id === 'string' && rows[2].group_id.length > 0, 'group key present');
+  // The child of the group's newest member nests one level deeper.
+  assert.strictEqual(rows[4].session_id, PICKER_CHILD_B);
+  assert.strictEqual(rows[4].depth, 2);
+  assert.strictEqual(rows[4].is_child, true);
+  assert.strictEqual(rows[4].parent_label, 'Legacy convo');
+  assert.strictEqual(rows[4].rel_time, '30m ago');
   for (let i = 0; i < rows.length; i++) {
     assert(rows[i].session_id !== '', 'empty rows must be excluded');
     assert.strictEqual(typeof rows[i].request_count, 'number', 'request count on every row');
@@ -1408,7 +1451,34 @@ check('sessionTree nests children under parents and skips empty rows', () => {
   assert.strictEqual(legacy[0].rel_time, '1m ago');
   assert.strictEqual(legacy[0].rotated, false);
   assert.strictEqual(legacy[0].is_child, false);
+  assert.strictEqual(legacy[0].is_member, false);
   assert.deepStrictEqual(t.sessionTree(null, null, PICKER_NOW), []);
+});
+
+check('sessionTree ranks a lineage group by its newest member', () => {
+  const t = __test;
+  const stale = {
+    session_id: 'stale_1', request_count: 1, last_activity: PICKER_NOW - 500000,
+    parent_session_id: null, children: [], lineage: ['stale_1'],
+  };
+  const chainOld = {
+    session_id: 'chain_a', request_count: 2, last_activity: PICKER_NOW - 400000,
+    parent_session_id: null, children: [], lineage: ['chain_a', 'chain_b'],
+  };
+  const chainNew = {
+    session_id: 'chain_b', request_count: 3, last_activity: PICKER_NOW - 100,
+    parent_session_id: null, children: [], lineage: ['chain_a', 'chain_b'],
+  };
+  const rows = t.sessionTree([stale, chainOld, chainNew], {}, PICKER_NOW);
+  // The group outranks the stale standalone because its newest member is
+  // recent; inside the chain the oldest member still renders first.
+  assert.strictEqual(rows.length, 3);
+  assert.strictEqual(rows[0].session_id, 'chain_a');
+  assert.strictEqual(rows[0].is_group_first, true);
+  assert.strictEqual(rows[1].session_id, 'chain_b');
+  assert.strictEqual(rows[1].is_group_first, false);
+  assert.strictEqual(rows[2].session_id, 'stale_1');
+  assert.strictEqual(rows[2].is_member, false);
 });
 
 check('SessionPicker renders the trigger, the panel, and row selection', () => {
@@ -1443,7 +1513,7 @@ check('SessionPicker renders the trigger, the panel, and row selection', () => {
   const openTriggers = collectRows(openTree, [], 'ctxmon-picker-trigger');
   assert.strictEqual(openTriggers[0].props['aria-expanded'], true, 'trigger expanded while open');
   const rowButtons = collectRows(openTree, [], 'ctxmon-prow');
-  assert.strictEqual(rowButtons.length, 4, 'one row per session');
+  assert.strictEqual(rowButtons.length, 5, 'one row per session');
   assert.strictEqual(typeof rowButtons[0].props.onClick, 'function', 'row selection stays wired');
   // The root row carries the focused marker and the selected state.
   const rootText = JSON.stringify(rowButtons[0]);
@@ -1458,14 +1528,54 @@ check('SessionPicker renders the trigger, the panel, and row selection', () => {
   assert(childText.indexOf('sub_7') >= 0, 'child subagent id missing');
   assert(childText.indexOf('reviewer') >= 0, 'child role missing');
   assert(childText.indexOf('of Deploy plan') >= 0, 'parent identity missing');
-  // The rotated row names what it continued from.
-  const rotatedText = JSON.stringify(rowButtons[2]);
-  assert(rotatedText.indexOf('ctxmon-marker-rotated') >= 0, 'rotation marker missing');
-  assert(rotatedText.indexOf('from session cc3333') >= 0, 'predecessor missing');
+  // The lineage group renders one header naming the conversation and size.
+  const heads = collectNodes(openTree, [], 'ctxmon-pgroup-head');
+  assert.strictEqual(heads.length, 1, 'one group header');
+  const headText = JSON.stringify(heads[0]);
+  assert(headText.indexOf('Legacy convo') >= 0, 'group header title missing');
+  assert(headText.indexOf('2 sessions') >= 0, 'group header count missing');
+  // The oldest member leads the chain without an arrow.
+  const firstMember = JSON.stringify(rowButtons[2]);
+  assert(rowButtons[2].props.className.indexOf('ctxmon-prow-member') >= 0, 'member row class missing');
+  assert(firstMember.indexOf('cc3333') >= 0, 'member label missing');
+  assert(firstMember.indexOf('\u21B3') < 0, 'the chain start carries no arrow');
+  // The continuation carries the arrow and no branch pill or predecessor text.
+  const secondMember = JSON.stringify(rowButtons[3]);
+  assert(rowButtons[3].props.className.indexOf('ctxmon-prow-member') >= 0, 'member row class missing');
+  assert(secondMember.indexOf('\u21B3') >= 0, 'chain arrow missing');
+  assert(secondMember.indexOf('bb2222') >= 0, 'successor label missing');
+  assert(secondMember.indexOf('ctxmon-marker-branch') < 0, 'group members need no branch pill');
+  // The child of the group's newest member nests under it.
+  const grandChild = JSON.stringify(rowButtons[4]);
+  assert(rowButtons[4].props.className.indexOf('ctxmon-prow-child') >= 0, 'child row class missing');
+  assert(grandChild.indexOf('sub_9') >= 0, 'nested child subagent id missing');
+  assert(grandChild.indexOf('of Legacy convo') >= 0, 'nested child parent missing');
   // Selecting a row calls the select callback with that row's id.
   for (let i = 0; i < rowButtons.length; i++) rowButtons[i].props.onClick();
-  assert.deepStrictEqual(calls, [PICKER_ROOT_A, PICKER_CHILD_A, PICKER_ROOT_B, PICKER_CHILD_B],
+  assert.deepStrictEqual(calls, [PICKER_ROOT_A, PICKER_CHILD_A, PICKER_PRE, PICKER_ROOT_B, PICKER_CHILD_B],
     'each row selects its session');
+});
+
+check('SessionPicker marks a degraded branch row', () => {
+  const t = __test;
+  const rows = t.sessionTree([
+    {
+      session_id: 'only_1', request_count: 1, last_activity: PICKER_NOW - 60,
+      parent_session_id: null, children: [], lineage: ['only_1', 'ghost_x'],
+    },
+  ], {}, PICKER_NOW);
+  assert.strictEqual(rows.length, 1, 'an absent lineage member degrades to one row');
+  assert.strictEqual(rows[0].rotated, true);
+  assert.strictEqual(rows[0].is_member, false);
+  assert.strictEqual(rows[0].is_group_first, false);
+  const tree = t.SessionPicker({
+    currentLabel: null, focusedId: null, onToggle: () => {}, onSelect: () => {},
+    open: true, rows: rows, selectedId: null,
+  });
+  const text = JSON.stringify(tree);
+  assert(text.indexOf('ctxmon-marker-branch') >= 0, 'branch pill missing');
+  assert(text.indexOf('from session ghost_x') < 0, 'an absent predecessor names nothing');
+  assert(text.indexOf('ctxmon-pgroup-head') < 0, 'a degraded row renders no group header');
 });
 
 check('page ships the grouped session picker in the header', () => {
@@ -1486,7 +1596,7 @@ check('page ships the grouped session picker in the header', () => {
   const pickerNode = findNode(tree, 'SessionPicker');
   assert(pickerNode !== undefined, 'session picker missing from the page');
   assert.strictEqual(pickerNode.props.open, false, 'the picker starts closed');
-  assert.strictEqual(pickerNode.props.rows.length, 4, 'the picker carries the grouped rows');
+  assert.strictEqual(pickerNode.props.rows.length, 5, 'the picker carries the hierarchy rows');
   assert.strictEqual(pickerNode.props.selectedId, PICKER_ROOT_A, 'the default selection is the last active session');
   assert.strictEqual(pickerNode.props.focusedId, PICKER_ROOT_A, 'the focused session is marked');
   const text = JSON.stringify(tree);
