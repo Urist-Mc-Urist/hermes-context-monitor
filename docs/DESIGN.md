@@ -108,6 +108,25 @@ worker thread: queue -> store write (SQLite) -> socket broadcast
 - Subagent hooks link child records to the parent turn through
   `parent_session_id` and `child_session_id`.
 
+### Capture coverage
+
+What arrives whole and what can drop, per channel.
+
+| Channel | Hook field | Cap |
+|---|---|---|
+| Identity, counts, timing, outcome, usage | own kwargs | none |
+| System prompt | `system_prompt` | none |
+| Messages | `request_messages` | none |
+| Tool schemas and kwargs copy | `request.body` | host char cap, 50,000 by default |
+| Compaction events | `post_compaction` | none |
+
+The char cap lives in the host sanitizer, not in this plugin. Past it the
+whole `request` payload becomes a `_truncated` marker, so `tools` and `body`
+arrive empty while `tool_count` and `message_count` survive from agent state.
+The record flags that in the `truncated` column and the Tools panel names it.
+Raise `HERMES_PLUGIN_PAYLOAD_MAX_CHARS` in the gateway environment to lift the
+cap; the cost is a larger hook payload on every call.
+
 ### Storage
 
 - SQLite in the plugin data dir via `plugin_db()`. The dir survives
