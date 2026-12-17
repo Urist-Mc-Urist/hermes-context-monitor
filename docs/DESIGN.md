@@ -695,6 +695,13 @@ truncated their text at the old panel width. The panel now spans 340px to
 520px wide and scrolls past 440px tall. Presentation only. The wave 18 row
 fields and the wave 19 hierarchy stay the source.
 
+Delta 2026-12-16, wave 21: picker rows overran the panel. Each row carried
+an explicit full width plus its indent margin, so every indented row
+overshot the panel by its margin. A faint horizontal scrollbar appeared at
+the bottom of the panel. Rows now stretch to the panel width minus their
+indent. Presentation only. The wave 20 sizing and the wave 19 hierarchy
+stay the source.
+
 ## Implementation waves
 
 | Wave | Content | Gate |

@@ -85,8 +85,9 @@ standalone row with a branch pill.
 Subagent children nest beneath the row they belong to on a blue tint, with a
 child marker, the subagent id, the role, and the parent identity. Groups rank
 by their newest member's activity. The panel spans 340px to 520px wide and
-scrolls past 440px tall. The focused row and the selected row carry distinct
-markers. Escape or an outside click closes the panel.
+scrolls past 440px tall. Rows stretch to the panel width minus their indent.
+The focused row and the selected row carry distinct markers. Escape or an
+outside click closes the panel.
 
 ### Summary band
 
@@ -455,6 +456,18 @@ widened and raised the panel. The node harness reports OK 57.
 |---|---|
 | W20 audit | one operator note on the dropdown size and the cut-off row text drove the round |
 | W20 closure | the note closed in the wave 20 build |
+
+## Wave 21
+
+The operator reported picker rows overrunning the panel and a faint
+horizontal scrollbar at the bottom of the panel. Rows carried an explicit
+full width plus an indent margin, so each indented row overshot the panel
+by its margin. Rows now stretch instead. The node harness reports OK 57.
+
+| Row | Entry |
+|---|---|
+| W21 audit | one operator report on row overrun and the horizontal scrollbar drove the round |
+| W21 closure | the report closed in the wave 21 build |
 
 ## Constraints
 
