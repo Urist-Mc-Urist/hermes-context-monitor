@@ -166,6 +166,39 @@ def test_session_turns_carry_wave13_fields(api):
     json.dumps(payload)
 
 
+def test_session_turns_carry_breakdown_sequence(api):
+    """Wave 17: the ordered sequence reaches the renderer unchanged."""
+    module, store = api
+    prompt = "# Project Context\nrules"
+    store.insert(sample_record(
+        system_prompt=prompt,
+        messages=[{"role": "user", "content": "hello"}],
+    ))
+    payload = module.session_turns(SESSION)
+    sequence = payload["turns"][0]["breakdown"]["sequence"]
+    assert sequence == [{"role": "system", "chars": len(prompt)},
+                        {"role": "user", "chars": 5}]
+    # The dashboard serves rows as JSON. The sequence must serialize.
+    json.dumps(payload)
+
+
+def test_request_detail_carries_breakdown_sequence(api):
+    """Wave 17: request_detail parses the breakdown with the sequence."""
+    module, store = api
+    prompt = "# Project Context\nrules"
+    store.insert(sample_record(
+        system_prompt=prompt,
+        messages=[{"role": "system", "content": prompt},
+                  {"role": "user", "content": "hello"}],
+    ))
+    record = module.request_detail("req-1")
+    sequence = record["breakdown"]["sequence"]
+    assert sequence == [{"role": "system", "chars": len(prompt)},
+                        {"role": "user", "chars": 5}]
+    assert [entry["role"] for entry in sequence].count("system") == 1
+    json.dumps(record)
+
+
 def test_session_compactions_carry_links(api):
     """The frozen link contract, through the dashboard handler."""
     module, store = api

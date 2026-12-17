@@ -8,7 +8,8 @@ import time
 import pytest
 
 from context_monitor.sections import classify
-from context_monitor.store import REQUEST_COLUMNS, Store
+from context_monitor.store import (REQUEST_COLUMNS, Store, _content_chars,
+                                   _derive_breakdown, _load_json)
 
 SESSION = "20261209_120000_aaaa"
 
@@ -610,3 +611,157 @@ def test_migrated_legacy_row_backfills(tmp_path):
         assert breakdown["other_chars"] == 0
     finally:
         connection.close()
+
+
+# -- wave 17: ordered per-message breakdown sequence -------------------------
+
+def test_sequence_system_first_message_no_duplicate(tmp_path):
+    """The system prompt stored as messages[0] yields exactly one entry."""
+    store = make_store(tmp_path)
+    store.insert(sample_record(
+        system_prompt="sys prompt",
+        messages=[{"role": "system", "content": "sys prompt"},
+                  {"role": "user", "content": "hello"}],
+        tools=[],
+        sections=[],
+    ))
+    sequence = store.get("req-1")["breakdown"]["sequence"]
+    assert sequence[0] == {"role": "system", "chars": len("sys prompt")}
+    assert [entry["role"] for entry in sequence].count("system") == 1
+    assert len(sequence) == 2
+
+
+def test_sequence_prepends_system_when_first_message_not_system(tmp_path):
+    store = make_store(tmp_path)
+    store.insert(sample_record(
+        system_prompt="sys prompt",
+        messages=[{"role": "user", "content": "hello"}],
+        tools=[],
+        sections=[],
+    ))
+    sequence = store.get("req-1")["breakdown"]["sequence"]
+    assert sequence[0] == {"role": "system", "chars": len("sys prompt")}
+    assert sequence[1] == {"role": "user", "chars": 5}
+
+
+def test_derive_breakdown_empty_messages_prepends_system():
+    breakdown = _derive_breakdown("sys", [], [], [])
+    assert breakdown["system_chars"] == 3
+    assert breakdown["sequence"] == [{"role": "system", "chars": 3}]
+
+
+def test_sequence_multi_role_order_and_chars(tmp_path):
+    store = make_store(tmp_path)
+    messages = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "u1"},
+        {"role": "assistant", "content": ["a", "b"]},
+        {"role": "tool", "content": {"type": "text", "text": "x"}},
+        {"role": "tool", "content": None},
+        {"role": "assistant", "content": "done"},
+        {"role": "user", "content": "u2"},
+    ]
+    store.insert(sample_record(system_prompt="", messages=messages,
+                               tools=[], sections=[]))
+    breakdown = store.get("req-1")["breakdown"]
+    assert breakdown["sequence"] == [
+        {"role": "system", "chars": _content_chars("sys")},
+        {"role": "user", "chars": _content_chars("u1")},
+        {"role": "assistant", "chars": _content_chars(["a", "b"])},
+        {"role": "tool",
+         "chars": _content_chars({"type": "text", "text": "x"})},
+        {"role": "tool", "chars": _content_chars(None)},
+        {"role": "assistant", "chars": _content_chars("done")},
+        {"role": "user", "chars": _content_chars("u2")},
+    ]
+
+
+def test_sequence_non_dict_message_is_other(tmp_path):
+    store = make_store(tmp_path)
+    store.insert(sample_record(
+        system_prompt="",
+        messages=[{"role": "user", "content": "hi"}, "raw-string", 42],
+        tools=[],
+        sections=[],
+    ))
+    sequence = store.get("req-1")["breakdown"]["sequence"]
+    assert sequence[1] == {"role": "other",
+                           "chars": _content_chars("raw-string")}
+    assert sequence[2] == {"role": "other", "chars": _content_chars(42)}
+
+
+def test_sequence_dict_without_string_role_is_other(tmp_path):
+    store = make_store(tmp_path)
+    store.insert(sample_record(
+        system_prompt="",
+        messages=[{"content": "x"}, {"role": 42, "content": "y"}],
+        tools=[],
+        sections=[],
+    ))
+    sequence = store.get("req-1")["breakdown"]["sequence"]
+    assert sequence == [{"role": "other", "chars": 1},
+                        {"role": "other", "chars": 1}]
+
+
+def test_sequence_additive_aggregate_keys_unchanged(tmp_path):
+    store = make_store(tmp_path)
+    store.insert(sample_record())
+    breakdown = store.get("req-1")["breakdown"]
+    prompt = "# Project Context\nrules"
+    assert set(breakdown) == {
+        "system_chars", "memory_chars", "prompt_other_chars", "tools_chars",
+        "user_chars", "assistant_chars", "tool_chars", "other_chars",
+        "sequence",
+    }
+    assert breakdown["system_chars"] == len(prompt)
+    assert breakdown["memory_chars"] == 0
+    assert breakdown["prompt_other_chars"] == len(prompt)
+    assert breakdown["user_chars"] == 5
+    assert breakdown["assistant_chars"] == 0
+    assert breakdown["tool_chars"] == 0
+    assert breakdown["other_chars"] == 0
+    assert breakdown["tools_chars"] == len(json.dumps(
+        [{"name": "read_file", "description": "read a file"}]))
+
+
+def test_sequence_survives_json_round_trip(tmp_path):
+    store = make_store(tmp_path)
+    store.insert(sample_record(
+        system_prompt="sys prompt",
+        messages=[{"role": "system", "content": "sys prompt"},
+                  {"role": "user", "content": "hello"}],
+        tools=[],
+        sections=[],
+    ))
+    conn = sqlite3.connect(store.db_path)
+    try:
+        raw = conn.execute(
+            "SELECT breakdown FROM requests WHERE api_request_id = 'req-1'"
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    parsed = _load_json(raw)
+    assert parsed["sequence"] == [
+        {"role": "system", "chars": len("sys prompt")},
+        {"role": "user", "chars": 5},
+    ]
+    # Every sequence value is a JSON primitive: int chars, str role.
+    assert json.loads(raw) == parsed
+    for entry in parsed["sequence"]:
+        assert isinstance(entry["role"], str)
+        assert isinstance(entry["chars"], int)
+
+
+def test_list_turns_carries_sequence(tmp_path):
+    store = make_store(tmp_path)
+    store.insert(sample_record(
+        system_prompt="sys prompt",
+        messages=[{"role": "system", "content": "sys prompt"},
+                  {"role": "user", "content": "hello"}],
+        tools=[],
+        sections=[],
+    ))
+    turns = store.list_turns(SESSION)
+    sequence = turns[0]["breakdown"]["sequence"]
+    assert sequence == [{"role": "system", "chars": len("sys prompt")},
+                        {"role": "user", "chars": 5}]

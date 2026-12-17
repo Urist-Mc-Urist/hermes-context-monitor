@@ -137,6 +137,10 @@ def _derive_breakdown(system_prompt, messages, tools, sections):
 
     The frozen rule lives in docs/PLAN.md, wave 13. Sections come from the
     stored sections column, so insert and the one-shot backfill agree.
+    Wave 17 adds the ordered sequence: one {role, chars} entry per stored
+    message, in stored order. When a system prompt exists but the message
+    list does not start with a system message, a system entry is prepended
+    once, so the prompt is never double counted.
     """
     system_chars = len(system_prompt or "")
     memory_chars = sum(_section_chars(section) for section in sections or []
@@ -146,14 +150,25 @@ def _derive_breakdown(system_prompt, messages, tools, sections):
                  "tool": "tool_chars"}
     counts = {"user_chars": 0, "assistant_chars": 0, "tool_chars": 0,
               "other_chars": 0}
+    sequence = []
     for message in messages or []:
         if isinstance(message, dict):
             key = role_keys.get(message.get("role"), "other_chars")
             content = message.get("content")
+            role = message.get("role")
+            if not isinstance(role, str):
+                role = "other"
         else:
             key = "other_chars"
             content = message
-        counts[key] += _content_chars(content)
+            role = "other"
+        chars = _content_chars(content)
+        counts[key] += chars
+        sequence.append({"role": role, "chars": chars})
+    first_is_system = (bool(messages) and isinstance(messages[0], dict)
+                       and messages[0].get("role") == "system")
+    if system_chars > 0 and not first_is_system:
+        sequence.insert(0, {"role": "system", "chars": system_chars})
     return {
         "system_chars": system_chars,
         "memory_chars": memory_chars,
@@ -163,6 +178,7 @@ def _derive_breakdown(system_prompt, messages, tools, sections):
         "assistant_chars": counts["assistant_chars"],
         "tool_chars": counts["tool_chars"],
         "other_chars": counts["other_chars"],
+        "sequence": sequence,
     }
 
 
