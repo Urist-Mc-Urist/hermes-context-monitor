@@ -572,6 +572,123 @@ class Store:
         finally:
             conn.close()
 
+    def session_index(self):
+        """Session rows enriched for the dashboard session picker.
+
+        Each row carries the base session fields plus parent_session_id,
+        child_subagent_id, child_role, children, and lineage. The child
+        fields come from list_links(): a session that IS a child carries
+        the link's parent id, subagent id, and role. children lists the
+        distinct child session ids the session spawned. lineage is the
+        compaction conversation group, ordered by first_seen oldest first,
+        and always includes the session itself. A session in no compaction
+        row has lineage [self]. Read-only: PRAGMA and table reads only.
+        """
+        conn = self._reader()
+        try:
+            rows = conn.execute(
+                "SELECT session_id, request_count, first_seen, last_activity "
+                "FROM sessions ORDER BY last_activity DESC").fetchall()
+            sessions = [dict(row) for row in rows]
+            children = {}
+            child_info = {}
+            for link in self.list_links():
+                child = link.get("child_session_id")
+                if not child:
+                    continue
+                # The first link row for a child wins.
+                child_info.setdefault(child, {
+                    "parent_session_id": link.get("parent_session_id"),
+                    "child_subagent_id": link.get("child_subagent_id"),
+                    "child_role": link.get("child_role"),
+                })
+                parent = link.get("parent_session_id")
+                if parent:
+                    bucket = children.setdefault(parent, [])
+                    if child not in bucket:
+                        bucket.append(child)
+            lineage = self._lineage_map(conn)
+            for row in sessions:
+                sid = row["session_id"]
+                info = child_info.get(sid)
+                row["parent_session_id"] = (
+                    info["parent_session_id"] if info else None)
+                row["child_subagent_id"] = (
+                    info["child_subagent_id"] if info else None)
+                row["child_role"] = info["child_role"] if info else None
+                row["children"] = list(children.get(sid, []))
+                group = lineage.get(sid)
+                if group:
+                    row["lineage"] = list(group)
+                else:
+                    # The empty session id never appears in any lineage.
+                    row["lineage"] = [sid] if sid else []
+            return sessions
+        finally:
+            conn.close()
+
+    def _lineage_map(self, conn):
+        """Map session_id to its compaction lineage, oldest first.
+
+        Every compactions row is an undirected edge between session_id and
+        old_session_id. A row with an empty id on either side is skipped,
+        so the empty session id never joins a group. Connected components
+        are ordered by first_seen: the sessions table supplies it, and a
+        member missing from sessions falls back to MIN(started_at) from
+        requests. A member with no timestamp sorts last. Sessions in no
+        compaction row are absent from the map; the caller defaults them
+        to [self].
+        """
+        rows = conn.execute(
+            "SELECT session_id, old_session_id FROM compactions").fetchall()
+        nodes = set()
+        edges = []
+        for row in rows:
+            sid, old = row[0], row[1]
+            if not sid or not old:
+                continue
+            edges.append((sid, old))
+            nodes.add(sid)
+            nodes.add(old)
+        if not nodes:
+            return {}
+        root = {node: node for node in nodes}
+
+        def find(node):
+            while root[node] != node:
+                root[node] = root[root[node]]
+                node = root[node]
+            return node
+
+        for sid, old in edges:
+            left, right = find(sid), find(old)
+            if left != right:
+                root[right] = left
+        first_seen = {row[0]: row[1] for row in conn.execute(
+            "SELECT session_id, first_seen FROM sessions")}
+        missing = sorted(node for node in nodes
+                         if first_seen.get(node) is None)
+        if missing:
+            placeholders = ", ".join("?" for _ in missing)
+            for row in conn.execute(
+                    "SELECT session_id, MIN(started_at) FROM requests "
+                    "WHERE session_id IN (%s) GROUP BY session_id"
+                    % placeholders, missing):
+                if row[1] is not None:
+                    first_seen[row[0]] = row[1]
+        groups = {}
+        for node in nodes:
+            groups.setdefault(find(node), []).append(node)
+        lineage = {}
+        for members in groups.values():
+            ordered = sorted(members, key=lambda sid: (
+                first_seen.get(sid) is None,
+                first_seen.get(sid) or 0.0,
+                sid))
+            for sid in ordered:
+                lineage[sid] = ordered
+        return lineage
+
     def list_turns(self, session_id):
         """Attempt rows for one session, oldest first.
 

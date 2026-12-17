@@ -765,3 +765,126 @@ def test_list_turns_carries_sequence(tmp_path):
     sequence = turns[0]["breakdown"]["sequence"]
     assert sequence == [{"role": "system", "chars": len("sys prompt")},
                         {"role": "user", "chars": 5}]
+
+
+# -- wave 18: session index enrichment ---------------------------------------
+
+def test_session_index_unlinked_session(tmp_path):
+    """No links and no compactions: null child fields, empty children,
+    lineage of self. list_sessions stays available for existing callers."""
+    store = make_store(tmp_path)
+    store.insert(sample_record())
+    rows = store.session_index()
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["session_id"] == SESSION
+    assert row["request_count"] == 1
+    assert row["parent_session_id"] is None
+    assert row["child_subagent_id"] is None
+    assert row["child_role"] is None
+    assert row["children"] == []
+    assert row["lineage"] == [SESSION]
+    assert store.list_sessions()[0]["session_id"] == SESSION
+
+
+def test_session_index_parent_and_children(tmp_path):
+    """A parent with two children: children lists both ids, each child
+    carries the parent id, subagent id, and role, and the parent itself
+    has a null parent."""
+    store = make_store(tmp_path)
+    store.insert(sample_record(rid="req-p", session_id="parent-sid"))
+    store.insert(sample_record(rid="req-c1", session_id="child-1",
+                               parent_session_id="parent-sid",
+                               child_session_id="child-1",
+                               child_subagent_id="sa-0", child_role="leaf"))
+    store.insert(sample_record(rid="req-c2", session_id="child-2",
+                               parent_session_id="parent-sid",
+                               child_session_id="child-2",
+                               child_subagent_id="sa-1", child_role="leaf"))
+    rows = {row["session_id"]: row for row in store.session_index()}
+    parent = rows["parent-sid"]
+    assert parent["parent_session_id"] is None
+    assert parent["child_subagent_id"] is None
+    assert parent["child_role"] is None
+    assert parent["children"] == ["child-1", "child-2"]
+    child = rows["child-1"]
+    assert child["parent_session_id"] == "parent-sid"
+    assert child["child_subagent_id"] == "sa-0"
+    assert child["child_role"] == "leaf"
+    assert child["children"] == []
+    assert rows["child-2"]["parent_session_id"] == "parent-sid"
+    assert rows["child-2"]["child_subagent_id"] == "sa-1"
+
+
+def test_session_index_compaction_chain(tmp_path):
+    """Three sessions in one compaction chain share the same three-element
+    lineage, ordered by first_seen oldest first."""
+    store = make_store(tmp_path, retention_days=365)
+    base = time.time()
+    store.insert(sample_record(rid="r1", session_id="old-a", started_at=base))
+    store.insert(sample_record(rid="r2", session_id="old-b",
+                               started_at=base + 1))
+    store.insert(sample_record(rid="r3", session_id="old-c",
+                               started_at=base + 2))
+    store.insert_compaction({"session_id": "old-b", "old_session_id": "old-a",
+                             "at": base + 1})
+    store.insert_compaction({"session_id": "old-c", "old_session_id": "old-b",
+                             "at": base + 2})
+    rows = {row["session_id"]: row for row in store.session_index()}
+    chain = ["old-a", "old-b", "old-c"]
+    for sid in chain:
+        assert rows[sid]["lineage"] == chain
+
+
+def test_session_index_lineage_self_when_unlinked(tmp_path):
+    """A session in no compaction row keeps lineage [self] next to a
+    grouped pair."""
+    store = make_store(tmp_path, retention_days=365)
+    base = time.time()
+    store.insert(sample_record(rid="r1", session_id="linked-a",
+                               started_at=base))
+    store.insert(sample_record(rid="r2", session_id="linked-b",
+                               started_at=base + 1))
+    store.insert(sample_record(rid="r3", session_id="loner",
+                               started_at=base + 2))
+    store.insert_compaction({"session_id": "linked-b", "old_session_id": "linked-a",
+                             "at": base})
+    rows = {row["session_id"]: row for row in store.session_index()}
+    assert rows["loner"]["lineage"] == ["loner"]
+    assert rows["linked-a"]["lineage"] == ["linked-a", "linked-b"]
+    assert rows["linked-b"]["lineage"] == ["linked-a", "linked-b"]
+
+
+def test_session_index_empty_session_id_excluded(tmp_path):
+    """The empty session id never joins a lineage group and never appears
+    in any lineage, including the aux row of its own."""
+    store = make_store(tmp_path, retention_days=365)
+    base = time.time()
+    store.insert(sample_record(rid="r1", session_id="keep-a", started_at=base))
+    store.insert(sample_record(rid="aux", session_id="",
+                               aux_task="compression", started_at=base + 1))
+    store.insert_compaction({"session_id": "keep-a", "old_session_id": "",
+                             "at": base})
+    rows = {row["session_id"]: row for row in store.session_index()}
+    assert rows["keep-a"]["lineage"] == ["keep-a"]
+    assert rows[""]["lineage"] == []
+    for row in rows.values():
+        assert "" not in row["lineage"]
+
+
+def test_session_index_lineage_member_missing_from_sessions(tmp_path):
+    """A lineage member missing from the sessions table orders by
+    MIN(started_at) from requests."""
+    store = make_store(tmp_path, retention_days=365)
+    base = time.time()
+    store.insert(sample_record(rid="r1", session_id="ghost", started_at=base))
+    store.insert(sample_record(rid="r2", session_id="real",
+                               started_at=base + 5))
+    conn = sqlite3.connect(store.db_path)
+    with conn:
+        conn.execute("DELETE FROM sessions WHERE session_id = 'ghost'")
+    conn.close()
+    store.insert_compaction({"session_id": "real", "old_session_id": "ghost",
+                             "at": base})
+    rows = {row["session_id"]: row for row in store.session_index()}
+    assert rows["real"]["lineage"] == ["ghost", "real"]

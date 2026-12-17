@@ -207,7 +207,7 @@ def health():
 @router.get("/sessions")
 def sessions():
     store = _open_store()
-    return {"sessions": store.list_sessions(), "links": store.list_links()}
+    return {"sessions": store.session_index(), "links": store.list_links()}
 
 
 @router.get("/sessions/{sid}/turns")

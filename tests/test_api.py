@@ -90,6 +90,61 @@ def test_sessions_lists(api):
     assert payload["links"] == []
 
 
+def test_sessions_row_defaults_without_links(api):
+    """Wave 18: a session with no links and no compactions carries null
+    child fields, empty children, and lineage of self through the route."""
+    module, store = api
+    store.insert(sample_record())
+    payload = module.sessions()
+    row = payload["sessions"][0]
+    assert row["parent_session_id"] is None
+    assert row["child_subagent_id"] is None
+    assert row["child_role"] is None
+    assert row["children"] == []
+    assert row["lineage"] == [SESSION]
+    assert payload["links"] == []
+    json.dumps(payload)
+
+
+def test_sessions_carry_wave18_fields(api):
+    """Wave 18: the frozen row contract through the dashboard handler.
+    Every row carries the five new keys, links stay backward compatible,
+    and the payload serializes."""
+    module, store = api
+    base = time.time()
+    store.insert(sample_record(rid="req-p", session_id="parent-sid",
+                               started_at=base))
+    store.insert(sample_record(rid="req-c", session_id="child-sid",
+                               started_at=base + 1,
+                               parent_session_id="parent-sid",
+                               child_session_id="child-sid",
+                               child_subagent_id="sa-0", child_role="leaf"))
+    store.insert_compaction({"session_id": "child-sid",
+                             "old_session_id": "parent-sid", "at": base + 1})
+    payload = module.sessions()
+    rows = {row["session_id"]: row for row in payload["sessions"]}
+    for row in payload["sessions"]:
+        for key in ("parent_session_id", "child_subagent_id", "child_role",
+                    "children", "lineage"):
+            assert key in row
+    parent = rows["parent-sid"]
+    assert parent["parent_session_id"] is None
+    assert parent["children"] == ["child-sid"]
+    child = rows["child-sid"]
+    assert child["parent_session_id"] == "parent-sid"
+    assert child["child_subagent_id"] == "sa-0"
+    assert child["child_role"] == "leaf"
+    assert child["children"] == []
+    assert child["lineage"] == ["parent-sid", "child-sid"]
+    assert payload["links"] == [{
+        "parent_session_id": "parent-sid",
+        "child_session_id": "child-sid",
+        "child_subagent_id": "sa-0",
+        "child_role": "leaf",
+    }]
+    json.dumps(payload)
+
+
 def test_session_turns(api):
     module, store = api
     store.insert(sample_record(rid="req-1", turn_id="turn-1"))
