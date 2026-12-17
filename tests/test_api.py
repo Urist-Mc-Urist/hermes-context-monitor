@@ -402,3 +402,56 @@ def test_ws_pushes_on_capture(api):
     assert ws.sent[0]["type"] == "hello"
     assert ws.sent[1]["type"] == "capture"
     assert ws.sent[1]["requests"] == 2
+
+
+def test_search_clamps_limit(api, monkeypatch):
+    """The /search limit is clamped to [1, SEARCH_LIMIT_MAX] before the store."""
+    module, store = api
+    captured = {}
+    real_search = store.search
+
+    def spy(query, limit=None):
+        captured["limit"] = limit
+        return real_search(query, limit=limit)
+
+    monkeypatch.setattr(store, "search", spy)
+    module.search(q="hello", limit=10000)
+    assert captured["limit"] == module.SEARCH_LIMIT_MAX
+    module.search(q="hello", limit=0)
+    assert captured["limit"] == 1
+
+
+def test_health_payload_full_shape(api):
+    """health() carries every documented key, not just the six checked."""
+    module, store = api
+    payload = module.health()
+    assert payload["plugin"] == "hermes-context-monitor"
+    assert payload["version"] == "0.1.0"
+    assert payload["capture_enabled"] is True
+    assert payload["redact_enabled"] is True
+    assert payload["refetch_busy_ms"] == 5000
+    for key in ("schema_version", "requests", "payload_bytes", "fts_active"):
+        assert key in payload["store"]
+    for key in ("requests", "days", "max_request_bytes", "max_total_bytes"):
+        assert key in payload["retention"]
+    assert "at" in payload
+
+
+def test_plugin_settings_cache_invalidates(tmp_path, monkeypatch):
+    """The config parse is cached and re-parses when config.yaml changes."""
+    module = load_api()
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        "plugins:\n  entries:\n    hermes-context-monitor:\n"
+        "      settings:\n        retention_requests: 500\n")
+    monkeypatch.setattr(module, "_hermes_home", lambda: tmp_path)
+    module._CONFIG_CACHE.update({"mtime_ns": None, "size": None, "settings": {}})
+    first = module._plugin_settings()
+    assert first == {"retention_requests": 500}
+    assert module._plugin_settings() is first
+    config.write_text(
+        "plugins:\n  entries:\n    hermes-context-monitor:\n"
+        "      settings:\n        retention_requests: 99999\n")
+    second = module._plugin_settings()
+    assert second == {"retention_requests": 99999}
+    assert second is not first

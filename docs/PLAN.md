@@ -67,7 +67,7 @@ pytest reports 83 passed. plugins validate passes.
 | F9 | Compression summary calls capture as aux_task='compression', 13 live rows (snapshot 2026-12-16). title_generation adds 5 | live DB |
 | F10 | The compression aux prompt starts "You are a summarization agent creating a context checkpoint." | live DB row aux-15af08 |
 | F11 | Committed transcripts mark compaction artifacts. The summary message carries prefix [CONTEXT COMPACTION. The restated active request carries prefix [STILL IN PROGRESS. Both carry the leading bracket | live DB session 20261211_185934_3d140c messages 6 and 8, hermes-agent agent/context_compressor.py SUMMARY_PREFIX, session_rules/turns.py:477 |
-| F12 | Response text is never captured. post_api_request merges usage, status, finish_reason, ended_at, duration_ms only | context_monitor/capture.py:71-84 |
+| F12 | Response text is never captured. post_api_request merges usage, status, finish_reason, ended_at, duration_ms only | context_monitor/capture.py:110-123 |
 | F13 | Mean messages column is 550677 chars (snapshot 2026-12-16), max 1178459. The largest session totals 66857917 payload chars over 119 rows (messages plus system_prompt plus tools). Per-poll server-side breakdown math cannot run | live DB size stats |
 | F14 | Section labels: identity, project context, skills index, memory, user profile, runtime environment, unclassified | context_monitor/sections.py:13-55 (MARKERS tuple plus classify) |
 | F15 | The plugin process injects the writer connection. Web readers open by db_path only | __init__.py:53-56, dashboard/plugin_api.py:163-180 |

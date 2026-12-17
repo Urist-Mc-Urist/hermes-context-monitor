@@ -278,3 +278,133 @@ def test_agent_thread_latency_under_5ms(tmp_path):
     assert avg_ms < 5.0, "avg capture cost %.2f ms exceeds 5 ms" % avg_ms
     print("capture callback avg: %.3f ms over %d iterations" % (avg_ms, iterations))
     sink.flush()
+
+
+def test_duration_ms_is_milliseconds(tmp_path):
+    """The host sends api_duration in seconds; the stored column is ms."""
+    sink, store = make_sink(tmp_path)
+    sink.on_pre_api_request(**fake_pre_kwargs())
+    sink.on_post_api_request(api_request_id="req-1", usage={},
+                             api_duration=1.5)
+    sink.flush()
+    record = store.get("req-1")
+    assert record["duration_ms"] == 1500.0
+
+
+def test_aux_error_marks_record(tmp_path):
+    """A failed auxiliary call is stored as an error, not as ok."""
+    sink, store = make_sink(tmp_path)
+    sink.on_pre_auxiliary_call(**fake_pre_kwargs(rid="aux-1",
+                                                 aux_task="compression"))
+    sink.on_post_auxiliary_call(api_request_id="aux-1",
+                                error="TimeoutError: timed out",
+                                error_type="TimeoutError",
+                                usage=None, ended_at=time.time(),
+                                api_duration=2.0)
+    sink.flush()
+    record = store.get("aux-1")
+    assert record["status"] == "error"
+    assert record["error"]["type"] == "TimeoutError"
+    assert record["error"]["message"] == "TimeoutError: timed out"
+    assert record["duration_ms"] == 2000.0
+
+
+def test_aux_success_marks_ok(tmp_path):
+    sink, store = make_sink(tmp_path)
+    sink.on_pre_auxiliary_call(**fake_pre_kwargs(rid="aux-2",
+                                                 aux_task="compression"))
+    sink.on_post_auxiliary_call(api_request_id="aux-2",
+                                usage={"prompt_tokens": 5},
+                                finish_reason="stop", ended_at=time.time(),
+                                api_duration=1.0)
+    sink.flush()
+    record = store.get("aux-2")
+    assert record["status"] == "ok"
+    assert record["usage"]["prompt_tokens"] == 5
+
+
+def test_error_content_redacted(tmp_path):
+    """Provider error text that echoes a key is redacted before the write."""
+    sink, store = make_sink(tmp_path)
+    key = "sk-" + "abcdEF1234ghiJKL56abcd"
+    sink.on_pre_api_request(**fake_pre_kwargs())
+    sink.on_api_request_error(
+        api_request_id="req-1", status_code=401,
+        error={"type": "AuthenticationError",
+               "message": "invalid key " + key + " rejected"},
+        ended_at=time.time(), api_duration=0.1)
+    sink.flush()
+    record = store.get("req-1")
+    assert key not in record["error"]["message"]
+    assert "[redacted:openai_key]" in record["error"]["message"]
+
+
+def test_base_url_credentials_stripped(tmp_path):
+    """Userinfo credentials never reach the base_url column."""
+    sink, store = make_sink(tmp_path)
+    key = "sk-" + "abcdEF1234ghiJKL56abcd"
+    sink.on_pre_api_request(**fake_pre_kwargs(
+        base_url="https://user:" + key + "@provider.example.com/v1"))
+    sink.flush()
+    record = store.get("req-1")
+    assert key not in record["base_url"]
+    assert "user:" not in record["base_url"]
+    assert "provider.example.com/v1" in record["base_url"]
+
+
+def test_base_url_query_key_redacted(tmp_path):
+    """A key-shaped value in the query is pattern-redacted, host kept."""
+    sink, store = make_sink(tmp_path)
+    key = "sk-" + "abcdEF1234ghiJKL56abcd"
+    sink.on_pre_api_request(**fake_pre_kwargs(
+        base_url="https://provider.example.com/v1?api_key=***" + key))
+    sink.flush()
+    record = store.get("req-1")
+    assert key not in record["base_url"]
+    assert "[redacted:openai_key]" in record["base_url"]
+    assert "provider.example.com/v1" in record["base_url"]
+
+
+def test_config_disable_switch():
+    """capture_enabled=False through the config layer disables capture."""
+    class Ctx:
+        def get_config(self, key, default):
+            if key == "capture_enabled":
+                return False
+            return default
+    config = load_config(Ctx())
+    assert config["capture_enabled"] is False
+
+
+def test_shutdown_flushes_pending_records(tmp_path):
+    """shutdown() drains the queue so queued records are not lost."""
+    sink, store = make_sink(tmp_path)
+    for rid in ("req-1", "req-2", "req-3"):
+        sink.on_pre_api_request(**fake_pre_kwargs(rid=rid))
+    sink.shutdown()
+    for rid in ("req-1", "req-2", "req-3"):
+        assert store.get(rid) is not None
+
+
+def test_worker_survives_bad_record(tmp_path):
+    """A record that raises in insert does not kill the worker thread."""
+    sink, store = make_sink(tmp_path)
+    state = {"calls": 0}
+    real_insert = store.insert
+
+    def flaky_insert(record):
+        state["calls"] += 1
+        if state["calls"] == 1:
+            raise ValueError("boom")
+        return real_insert(record)
+
+    store.insert = flaky_insert
+    sink.start()
+    sink.on_pre_api_request(**fake_pre_kwargs(rid="bad-1"))
+    sink.on_pre_api_request(**fake_pre_kwargs(rid="good-1"))
+    deadline = time.time() + 5.0
+    while time.time() < deadline and store.get("good-1") is None:
+        time.sleep(0.02)
+    assert store.get("good-1") is not None
+    assert sink._worker.is_alive()
+    sink.shutdown()

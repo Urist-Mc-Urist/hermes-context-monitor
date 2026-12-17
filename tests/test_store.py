@@ -53,6 +53,26 @@ def test_init_creates_schema(tmp_path):
     assert stats["requests"] == 0
 
 
+def test_init_chmods_db_file_owner_only(tmp_path):
+    db_path = tmp_path / "test.db"
+    Store(db_path=db_path)
+    assert db_path.exists()
+    assert db_path.stat().st_mode & 0o777 == 0o600
+
+
+def test_get_and_list_turns_agree_on_malformed_json(tmp_path):
+    store = make_store(tmp_path)
+    store.insert(sample_record())
+    conn = sqlite3.connect(store.db_path)
+    conn.execute("UPDATE requests SET usage = '{not json' WHERE api_request_id = 'req-1'")
+    conn.commit()
+    conn.close()
+    record = store.get("req-1")
+    assert record["usage"] is None
+    turns = store.list_turns(SESSION)
+    assert turns[0]["usage"] is None
+
+
 def test_insert_and_get_roundtrip(tmp_path):
     store = make_store(tmp_path)
     store.insert(sample_record())
@@ -391,8 +411,8 @@ def test_breakdown_math_list_content_and_unknown_roles(tmp_path):
     assert breakdown["system_chars"] == 0
     assert breakdown["memory_chars"] == 0
     assert breakdown["user_chars"] == 5
-    assert breakdown["assistant_chars"] == len(json.dumps(["a", "b"]))
-    assert breakdown["tool_chars"] == len(json.dumps([{"type": "text", "text": "x"}]))
+    assert breakdown["assistant_chars"] == len(json.dumps(["a", "b"], separators=(",", ":")))
+    assert breakdown["tool_chars"] == len(json.dumps([{"type": "text", "text": "x"}], separators=(",", ":")))
     assert breakdown["other_chars"] == 3
 
 
@@ -888,3 +908,22 @@ def test_session_index_lineage_member_missing_from_sessions(tmp_path):
                              "at": base})
     rows = {row["session_id"]: row for row in store.session_index()}
     assert rows["real"]["lineage"] == ["ghost", "real"]
+
+
+def test_update_rejects_non_updatable_fields(tmp_path):
+    """update() only touches UPDATABLE_FIELDS; other columns stay put."""
+    store = make_store(tmp_path)
+    store.insert(sample_record())
+    original = store.get("req-1")["system_prompt"]
+    assert store.update("req-1", system_prompt="hijacked") is False
+    assert store.get("req-1")["system_prompt"] == original
+    assert store.update("req-1", status="ok") is True
+    assert store.get("req-1")["status"] == "ok"
+
+
+def test_session_index_empty_db(tmp_path):
+    """Read helpers return empty lists on a fresh database."""
+    store = make_store(tmp_path)
+    assert store.session_index() == []
+    assert store.list_sessions() == []
+    assert store.list_links() == []

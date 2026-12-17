@@ -9,6 +9,7 @@ import logging
 import queue
 import threading
 import time
+import urllib.parse
 
 logger = logging.getLogger("hermes.context_monitor")
 
@@ -21,6 +22,44 @@ COUNT_FIELDS = (
     "api_call_count", "retry_count", "message_count", "tool_count",
     "approx_input_tokens", "request_char_count", "max_tokens",
 )
+
+
+def _duration_ms(kwargs):
+    """Convert the host api_duration (seconds) to the stored ms column.
+
+    The host reports api_duration as a float of seconds (time.time() minus
+    the start). The column and the UI read milliseconds, so the conversion
+    happens here once, at the boundary.
+    """
+    value = kwargs.get("api_duration")
+    if value is None:
+        return None
+    try:
+        return float(value) * 1000.0
+    except (TypeError, ValueError):
+        return None
+
+
+def _sanitize_base_url(url):
+    """Strip userinfo and pattern-redact a provider base URL.
+
+    base_url is an identity field outside the content redaction pass. A
+    credential embedded in it, as userinfo or as a key-shaped value in the
+    query, is removed here so it never reaches storage.
+    """
+    if not isinstance(url, str) or not url:
+        return url or ""
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return url
+    netloc = parts.netloc
+    if "@" in netloc:
+        netloc = netloc.rsplit("@", 1)[1]
+    cleaned = urllib.parse.urlunsplit(
+        (parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+    from .redact import redact
+    return redact(cleaned)[0]
 
 
 class CaptureSink:
@@ -78,10 +117,10 @@ class CaptureSink:
                 "usage": kwargs.get("usage"),
                 "finish_reason": kwargs.get("finish_reason"),
                 "ended_at": kwargs.get("ended_at"),
-                "duration_ms": kwargs.get("api_duration"),
+                "duration_ms": _duration_ms(kwargs),
             }))
         except Exception:
-            logger.debug("context monitor: post_api_request capture failed", exc_info=True)
+            logger.warning("context monitor: post_api_request capture failed", exc_info=True)
 
     def on_api_request_error(self, **kwargs):
         try:
@@ -100,16 +139,44 @@ class CaptureSink:
                     "reason": kwargs.get("reason"),
                 },
                 "ended_at": kwargs.get("ended_at"),
-                "duration_ms": kwargs.get("api_duration"),
+                "duration_ms": _duration_ms(kwargs),
             }))
         except Exception:
-            logger.debug("context monitor: api_request_error capture failed", exc_info=True)
+            logger.warning("context monitor: api_request_error capture failed", exc_info=True)
 
     def on_pre_auxiliary_call(self, **kwargs):
         self._capture(kwargs, aux_task=kwargs.get("aux_task") or "auxiliary")
 
     def on_post_auxiliary_call(self, **kwargs):
-        self.on_post_api_request(**kwargs)
+        try:
+            rid = kwargs.get("api_request_id") or ""
+            if not rid:
+                return
+            error = kwargs.get("error")
+            if error:
+                # Auxiliary calls report failures through this one hook: error
+                # is a string and error_type the class name. There is no
+                # separate api_request_error signal on the auxiliary path.
+                update = {
+                    "status": "error",
+                    "error": {
+                        "type": kwargs.get("error_type"),
+                        "message": error,
+                    },
+                    "ended_at": kwargs.get("ended_at"),
+                    "duration_ms": _duration_ms(kwargs),
+                }
+            else:
+                update = {
+                    "status": "ok",
+                    "usage": kwargs.get("usage"),
+                    "finish_reason": kwargs.get("finish_reason"),
+                    "ended_at": kwargs.get("ended_at"),
+                    "duration_ms": _duration_ms(kwargs),
+                }
+            self._put(("update", rid, update))
+        except Exception:
+            logger.warning("context monitor: post_auxiliary_call capture failed", exc_info=True)
 
     def on_subagent_start(self, **kwargs):
         try:
@@ -123,7 +190,7 @@ class CaptureSink:
                 "child_role": kwargs.get("child_role"),
             }
         except Exception:
-            logger.debug("context monitor: subagent_start capture failed", exc_info=True)
+            logger.warning("context monitor: subagent_start capture failed", exc_info=True)
 
     def on_subagent_stop(self, **kwargs):
         try:
@@ -131,7 +198,7 @@ class CaptureSink:
             if child and child in self._links:
                 self._links[child]["status"] = kwargs.get("child_status")
         except Exception:
-            logger.debug("context monitor: subagent_stop capture failed", exc_info=True)
+            logger.warning("context monitor: subagent_stop capture failed", exc_info=True)
 
     def on_post_compaction(self, **kwargs):
         """One record per committed compaction. The hook payload carries no
@@ -148,7 +215,7 @@ class CaptureSink:
                 "at": time.time(),
             }))
         except Exception:
-            logger.debug("context monitor: post_compaction capture failed", exc_info=True)
+            logger.warning("context monitor: post_compaction capture failed", exc_info=True)
 
     # -- internals ---------------------------------------------------------
 
@@ -157,7 +224,7 @@ class CaptureSink:
         try:
             self._put(("insert", self._build_record(kwargs, aux_task)))
         except Exception:
-            logger.debug("context monitor: pre-request capture failed", exc_info=True)
+            logger.warning("context monitor: pre-request capture failed", exc_info=True)
 
     def _build_record(self, kwargs, aux_task):
         record = {field: kwargs.get(field) for field in IDENTITY_FIELDS}
@@ -212,7 +279,7 @@ class CaptureSink:
             record["sections"] = classify(record.get("system_prompt") or "")
             self._store.insert(record)
         elif kind == "update":
-            self._store.update(item[1], **item[2])
+            self._store.update(item[1], **self._redact_update(item[2]))
         elif kind == "compaction":
             self._store.insert_compaction(item[1])
 
@@ -220,6 +287,7 @@ class CaptureSink:
         from .redact import redact, redact_value
 
         record["system_prompt"] = redact(record.get("system_prompt") or "")[0]
+        record["base_url"] = _sanitize_base_url(record.get("base_url"))
         record["messages"] = [
             redact_value(message) for message in record.get("messages") or []
         ]
@@ -230,6 +298,23 @@ class CaptureSink:
             # The sanitized body carries a second copy of the conversation
             # and other kwargs. It gets the same pass before the write.
             record["body"] = redact_value(record["body"])
+
+    def _redact_update(self, fields):
+        """Redact outcome fields before an update write.
+
+        Provider error text can echo a rejected key back. The update path
+        gets the same pattern pass as insert records, so a credential cannot
+        land in the error column unredacted.
+        """
+        if not self._redact_enabled:
+            return fields
+        error = fields.get("error")
+        if error is None:
+            return fields
+        from .redact import redact_value
+        redacted = dict(fields)
+        redacted["error"] = redact_value(error)
+        return redacted
 
     def _run(self):
         # One-shot backfill for pre-wave-13 rows. Writer thread, fail-open.

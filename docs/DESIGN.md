@@ -351,9 +351,11 @@ The UI always keeps the session browser reachable as the fallback.
 - Local only. No network calls, no telemetry, no third-party services.
 - Hook key redaction covers sensitive dict keys in the sanitized `request`
   body only. Raw `request_messages` and `system_prompt` arrive unredacted.
-- The plugin pattern pass covers stored message, system prompt, tool, and
-  body content, and runs before the write. Message content arrives as a
-  string or as a list of parts; the pass reaches both shapes.
+- The plugin pattern pass covers stored message, system prompt, tool, body,
+  and provider error text, and runs before the write. The base_url column
+  drops userinfo credentials at insert. Message content arrives as a string
+  or as a list of parts. The pass reaches both shapes. A value under a
+  credential-shaped key is redacted even when it matches no pattern.
 - Header material, including `extra_headers`, is stripped before storage.
 - Retention caps bound stored payload bytes. The FTS index and WAL can add an
   uncounted share. Under defaults the count cap binds first, and the total
@@ -364,8 +366,9 @@ The UI always keeps the session browser reachable as the fallback.
   enabled shows a first-run notice naming what is stored, with the clear
   gesture.
 - The catalog disclosure states: reads and stores conversation content,
-  system prompts, tool schemas, model and provider metadata, and session ids
-  locally, no external services, no credentials, no shell, no self-updater.
+  system prompts, tool schemas, model and provider metadata, provider error
+  text, and session ids locally, no external services, no credentials, no
+  shell, no self-updater.
 
 ## Performance
 
@@ -424,12 +427,12 @@ stored.
 | Capture latency | pytest microbenchmark of the agent-thread callback cost, 5 ms threshold |
 | API | pytest: router handlers with the FastAPI stub pattern, profile scope, websocket route |
 | Plugin load | `hermes plugins doctor <path>` with a temp HERMES_HOME |
-| Desktop JS | Node 12.22.9 harness: node_modules stub tree with real stub files for `@hermes/plugin-sdk`, `react`, `react/jsx-runtime`, import plugin.js as `.mjs`, assert contributions and shallow render |
+| Desktop JS | Node harness: node_modules stub tree with real stub files for `@hermes/plugin-sdk`, `react`, `react/jsx-runtime`, import plugin.js as `.mjs`, assert contributions and shallow render |
 | Admission | `hermes plugins validate <path> --install-deps` |
 | Live | Enable on this machine, trigger turns, read the plugin DB, check gateway logs |
 
-Node 12 does not honor package.json `exports` in ESM, so the stubs are real
-files. plugin.js stays on the ES2019 syntax floor. Optional chaining,
+The stubs are real files so the harness does not rely on package.json
+`exports`. plugin.js stays on the ES2019 syntax floor. Optional chaining,
 nullish coalescing, and top-level await stay out. The stubbed react
 exercises shallow render only.
 
@@ -448,7 +451,7 @@ session database.
 - Submission is a PR adding the entry file to `plugin-catalog/` in
   NousResearch/hermes-agent. A maintainer merges after CI runs
   `hermes plugins validate` at the pin.
-- The README carries the disclosure lines and screenshots.
+- The README carries the disclosure lines.
 - No self-updater. Updates reach users only through SHA-bump PRs.
 
 The capabilities block declares the registered hooks and nothing else: no
@@ -707,6 +710,20 @@ the restated parent name as redundant. The row drops the role pill and the
 restated parent name. The nesting and the group header carry the parent
 identity. The marker pill now reads sub-agent. Presentation only. The wave
 21 row sizing and the wave 19 hierarchy stay the source.
+
+Delta 2026-12-17, wave 23: final review hardening pass. The host reports
+api_duration in seconds. The duration_ms column stores milliseconds, so the
+capture boundary converts once. A failed auxiliary call marks the record
+status error with the error type and message. The success path marks status
+ok. Provider error text runs the pattern pass before an update write. The
+base_url column drops userinfo credentials at insert, and a key-shaped query
+value is pattern-redacted. A credential-shaped dict key is redacted even
+when the value matches no pattern. The pattern table adds gitlab, npm, pypi,
+and stripe live keys, and the Google API key pattern widens past 35
+characters. The db file chmods to 0600 at init. Clear runs VACUUM after the
+wipe. The config parse caches on the file mtime and size pair. The catalog
+name matches plugin.yaml. The disclosure line gains provider error text in
+the README and the catalog entry.
 
 ## Implementation waves
 

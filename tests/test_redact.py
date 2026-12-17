@@ -97,3 +97,48 @@ def test_redact_value_tuple():
     assert isinstance(out, tuple)
     assert key not in out[1]
     assert "[redacted:openai_key]" in out[1]
+
+
+def test_hf_key_pattern():
+    token = "hf_" + "aB3dEf4G" * 4
+    text, kinds = redact(token)
+    assert token not in text
+    assert kinds == ["hf_key"]
+    assert "[redacted:hf_key]" in text
+
+
+def test_gitlab_npm_pypi_stripe_patterns():
+    gitlab = "glpat-" + "aB3dEf4GhI2jKlMn" * 2
+    npm = "npm_" + "a1B2c3D4e5F6g7H8i9J0" * 2
+    pypi = "pypi-" + "Aa1bB2cC3dD4eE5f" * 2
+    stripe = "sk_live_" + "aB3dEf4GhI"
+    text, kinds = redact(" ".join([gitlab, npm, pypi, stripe]))
+    for token in (gitlab, npm, pypi, stripe):
+        assert token not in text
+    assert set(kinds) == {"gitlab_token", "npm_token", "pypi_token",
+                          "stripe_live_key"}
+
+
+def test_google_key_widened_beyond_35():
+    long_key = "AIza" + "A1b2C3d4E5" * 5
+    text, kinds = redact(long_key)
+    assert kinds == ["google_api_key"]
+    assert "[redacted:google_api_key]" in text
+
+
+def test_redact_value_sensitive_key_without_pattern():
+    out = redact_value({"password": "hunter2", "access_token": "abc123"})
+    assert out["password"] == "[redacted]"
+    assert out["access_token"] == "[redacted]"
+
+
+def test_redact_value_sensitive_key_with_pattern():
+    key = "sk-" + "abcdEF1234ghiJKL56abcd"
+    out = redact_value({"api_key": key})
+    assert key not in out["api_key"]
+    assert "[redacted:openai_key]" in out["api_key"]
+
+
+def test_redact_value_non_sensitive_key_untouched():
+    out = redact_value({"role": "user", "content": "hello", "count": 3})
+    assert out == {"role": "user", "content": "hello", "count": 3}

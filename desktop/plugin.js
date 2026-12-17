@@ -1483,7 +1483,7 @@ function SectionsPanel(props) {
   for (let i = 0; i < sections.length; i++) {
     totalChars += Math.max(0, (sections[i].end || 0) - (sections[i].start || 0));
   }
-  const colors = barColors("sec", BAR_PALETTE, sections.length);
+  const colors = useMemo(() => barColors("sec", BAR_PALETTE, sections.length), [sections.length]);
   const headerSegments = sections.map(function (section, index) {
     const chars = Math.max(0, (section.end || 0) - (section.start || 0));
     return {
@@ -1537,7 +1537,7 @@ function ToolsPanel(props) {
   const [openKey, setOpenKey] = useState(null);
   const rows = sortedTools(tools);
   const maxSize = rows.length ? rows[0].size : 0;
-  const colors = barColors("tool", BAR_PALETTE, rows.length);
+  const colors = useMemo(() => barColors("tool", BAR_PALETTE, rows.length), [rows.length]);
   const headerSegments = rows.map(function (row, index) {
     const key = toolName(row.tool) || "(unnamed)";
     return {

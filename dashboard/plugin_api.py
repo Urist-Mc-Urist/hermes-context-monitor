@@ -135,20 +135,38 @@ def _hermes_home() -> Path:
         return Path(os.environ.get("HERMES_HOME", "~/.hermes")).expanduser()
 
 
+_CONFIG_CACHE: dict = {"mtime_ns": None, "size": None, "settings": {}}
+
+
 def _plugin_settings() -> dict:
-    """Plugin settings from config.yaml. Display and caps only, never raises."""
+    """Plugin settings from config.yaml. Display and caps only, never raises.
+
+    The parse is cached on the file's (mtime_ns, size) pair. Every dashboard
+    request and /events poll re-reads this, and yaml.safe_load on the host
+    config is the single most repeated cost; the stat pair invalidates the
+    cache as soon as the file changes, so no request serves stale settings.
+    """
     try:
+        config_path = _hermes_home() / "config.yaml"
+        stat = config_path.stat()
+        if (_CONFIG_CACHE["mtime_ns"] == stat.st_mtime_ns
+                and _CONFIG_CACHE["size"] == stat.st_size):
+            return _CONFIG_CACHE["settings"]
         try:
             import yaml
         except ImportError:
             import hermes_yaml as yaml
         data = yaml.safe_load(
-            (_hermes_home() / "config.yaml").read_text(encoding="utf-8")) or {}
+            config_path.read_text(encoding="utf-8")) or {}
         entries = data.get("plugins") if isinstance(data, dict) else None
         entries = entries.get("entries") if isinstance(entries, dict) else None
         entry = entries.get(PLUGIN_NAME) if isinstance(entries, dict) else None
         settings = entry.get("settings") if isinstance(entry, dict) else None
-        return settings if isinstance(settings, dict) else {}
+        settings = settings if isinstance(settings, dict) else {}
+        _CONFIG_CACHE["mtime_ns"] = stat.st_mtime_ns
+        _CONFIG_CACHE["size"] = stat.st_size
+        _CONFIG_CACHE["settings"] = settings
+        return settings
     except Exception:
         return {}
 

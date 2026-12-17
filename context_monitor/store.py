@@ -7,6 +7,7 @@ Retention prunes on write: count cap, age cap, total-bytes cap.
 
 import json
 import logging
+import os
 import sqlite3
 import time
 
@@ -106,7 +107,7 @@ def _content_chars(content):
         return len(content)
     if content is None:
         return 0
-    return len(json.dumps(content))
+    return len(json.dumps(content, separators=(",", ":")))
 
 
 def _load_json(value):
@@ -197,7 +198,6 @@ class Store:
         self.busy_timeout_ms = max(0, int(busy_timeout_ms))
         self._use_fts = bool(use_fts) and self.db_path is not None
         self._fts_active = False
-        self.dropped = 0
         self.init()
 
     # -- connections -------------------------------------------------------
@@ -256,6 +256,21 @@ class Store:
                     self._fts_active = False
             else:
                 self._fts_active = False
+        self._harden_permissions()
+
+    def _harden_permissions(self):
+        """Tighten the db file to owner-only read/write.
+
+        The store holds conversation content, so on a multi-user host the file
+        should not be world-readable. Best-effort: a read-only mount or a path
+        that does not exist must not break init.
+        """
+        if not self.db_path:
+            return
+        try:
+            os.chmod(self.db_path, 0o600)
+        except OSError:
+            logger.debug("context monitor: db chmod failed", exc_info=True)
 
     def _migrate_breakdown(self, conn):
         """Add the breakdown column to a pre-wave-13 requests table.
@@ -302,50 +317,52 @@ class Store:
         payload_bytes = (len(system_prompt.encode("utf-8"))
                          + sum(len(value.encode("utf-8")) for value in encoded.values())
                          + len(sections.encode("utf-8")))
+        values_by_column = {
+            "api_request_id": rid,
+            "session_id": record.get("session_id") or "",
+            "turn_id": record.get("turn_id") or "",
+            "task_id": record.get("task_id") or "",
+            "api_call_count": record.get("api_call_count"),
+            "retry_count": record.get("retry_count"),
+            "platform": record.get("platform") or "",
+            "model": record.get("model") or "",
+            "provider": record.get("provider") or "",
+            "base_url": record.get("base_url") or "",
+            "api_mode": record.get("api_mode") or "",
+            "message_count": record.get("message_count"),
+            "tool_count": record.get("tool_count"),
+            "approx_input_tokens": record.get("approx_input_tokens"),
+            "request_char_count": record.get("request_char_count"),
+            "max_tokens": record.get("max_tokens"),
+            "started_at": record.get("started_at"),
+            "ended_at": record.get("ended_at"),
+            "duration_ms": record.get("duration_ms"),
+            "status": record.get("status") or "pending",
+            "finish_reason": record.get("finish_reason"),
+            "usage": json.dumps(record["usage"]) if record.get("usage") is not None else None,
+            "error": json.dumps(record["error"]) if record.get("error") is not None else None,
+            "system_prompt": system_prompt,
+            "messages": encoded["messages"],
+            "tools": encoded["tools"],
+            "body": encoded["body"],
+            "sections": sections,
+            "breakdown": json.dumps(breakdown),
+            "aux_task": record.get("aux_task"),
+            "parent_session_id": record.get("parent_session_id"),
+            "child_session_id": record.get("child_session_id"),
+            "child_subagent_id": record.get("child_subagent_id"),
+            "child_role": record.get("child_role"),
+            "truncated": 1 if truncated else 0,
+            "stored_payload_bytes": payload_bytes,
+        }
+        columns = [name.split(" ")[0] for name in REQUEST_COLUMNS]
+        values = tuple(values_by_column[col] for col in columns)
         conn = self._writer()
         with conn:
             conn.execute(
                 "INSERT OR REPLACE INTO requests (%s) VALUES (%s)"
-                % (", ".join(name.split(" ")[0] for name in REQUEST_COLUMNS),
-                   ", ".join("?" for _ in REQUEST_COLUMNS)),
-                (
-                    rid,
-                    record.get("session_id") or "",
-                    record.get("turn_id") or "",
-                    record.get("task_id") or "",
-                    record.get("api_call_count"),
-                    record.get("retry_count"),
-                    record.get("platform") or "",
-                    record.get("model") or "",
-                    record.get("provider") or "",
-                    record.get("base_url") or "",
-                    record.get("api_mode") or "",
-                    record.get("message_count"),
-                    record.get("tool_count"),
-                    record.get("approx_input_tokens"),
-                    record.get("request_char_count"),
-                    record.get("max_tokens"),
-                    record.get("started_at"),
-                    record.get("ended_at"),
-                    record.get("duration_ms"),
-                    record.get("status") or "pending",
-                    record.get("finish_reason"),
-                    json.dumps(record["usage"]) if record.get("usage") is not None else None,
-                    json.dumps(record["error"]) if record.get("error") is not None else None,
-                    system_prompt,
-                    encoded["messages"],
-                    encoded["tools"],
-                    encoded["body"],
-                    sections,
-                    json.dumps(breakdown),
-                    record.get("aux_task"),
-                    record.get("parent_session_id"),
-                    record.get("child_session_id"),
-                    record.get("child_subagent_id"),
-                    record.get("child_role"),
-                    1 if truncated else 0,
-                    payload_bytes,
-                ))
+                % (", ".join(columns), ", ".join("?" for _ in columns)),
+                values)
             self._rebuild_sessions(conn)
             if self._fts_active:
                 # api_request_id is UNINDEXED, so REPLACE never fires. A
@@ -532,7 +549,14 @@ class Store:
             conn.execute("DELETE FROM compactions")
             if self._fts_active:
                 conn.execute("DELETE FROM requests_fts")
-        self.dropped = 0
+        # The DELETEs are a logical wipe; the freed pages stay in the file
+        # until VACUUM reclaims them. VACUUM cannot run inside a transaction,
+        # so it runs after the block. Best-effort.
+        try:
+            conn.execute("VACUUM")
+        except sqlite3.OperationalError:
+            logger.debug("context monitor: VACUUM after clear failed",
+                         exc_info=True)
 
     # -- reads -------------------------------------------------------------
 
@@ -545,20 +569,9 @@ class Store:
             if row is None:
                 return None
             record = dict(row)
-            for key in ("usage", "error", "sections", "breakdown"):
-                value = record.get(key)
-                if isinstance(value, str):
-                    try:
-                        record[key] = json.loads(value)
-                    except ValueError:
-                        pass
-            for key in ("messages", "tools", "body"):
-                value = record.get(key)
-                if isinstance(value, str):
-                    try:
-                        record[key] = json.loads(value)
-                    except ValueError:
-                        pass
+            for key in ("usage", "error", "sections", "breakdown",
+                        "messages", "tools", "body"):
+                record[key] = _load_json(record.get(key))
             return record
         finally:
             conn.close()
@@ -831,7 +844,6 @@ class Store:
                 "requests": count,
                 "payload_bytes": total,
                 "fts_active": self._fts_active,
-                "dropped": self.dropped,
             }
         finally:
             conn.close()

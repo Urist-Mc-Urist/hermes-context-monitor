@@ -21,9 +21,10 @@ the marketplace submission steps. The catalog entry lives at
   Conversation titles label sessions when the host exposes them. A summary
   band carries the live context KPIs and a token growth sparkline. Every
   attempt row carries its facts inline with a status dot and a token delta.
-  Sections and tools rows carry share bars, and search opens as an overlay.
-- Each attempt row carries a color-coded token usage bar that breaks the
-  request into prompt, tools, user, assistant, tool results, and other.
+  Sections and tools panels carry a header share bar, each row a thin ribbon,
+  and search opens as an overlay.
+- Each attempt row carries a color-coded token usage bar that renders the
+  ordered message breakdown by role.
 - A compactions panel: what was compacted, tokens before and after, and
   messages removed.
 - The raw capture panel carries a copy button that puts the record JSON on
@@ -39,8 +40,8 @@ by default. Retention caps bound disk growth, and a clear action is one user
 gesture. See docs/DESIGN.md.
 
 Disclosure: reads and stores conversation content, system prompts, tool
-schemas, model and provider metadata, and session ids locally. No external
-services, no credentials, no shell, no self-updater.
+schemas, model and provider metadata, provider error text, and session ids
+locally. No external services, no credentials, no shell, no self-updater.
 
 ## Install
 

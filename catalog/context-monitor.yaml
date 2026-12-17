@@ -1,4 +1,4 @@
-name: context-monitor
+name: hermes-context-monitor
 repo: https://github.com/Urist-Mc-Urist/hermes-context-monitor
 sha: 1534ba972a1af4528107b053bc1aafc4cfcfa250
 subdir: ""
@@ -7,7 +7,7 @@ description: 'Desktop context monitor: shows exactly what each turn sent to the 
   inline facts, classified system prompt sections with char counts and estimated tokens, tool schemas,
   messages, compactions, and full-text search over retained captures. A status bar chip shows live
   context use. Reads and stores conversation content, system prompts, tool schemas, model and provider
-  metadata, and session ids locally. No external services, no credentials, no shell, no self-updater.'
+  metadata, provider error text, and session ids locally. No external services, no credentials, no shell, no self-updater.'
 maintainer: Urist-Mc-Urist
 tier: community
 category: desktop
