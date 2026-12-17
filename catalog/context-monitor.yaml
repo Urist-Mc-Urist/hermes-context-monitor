@@ -1,6 +1,6 @@
 name: hermes-context-monitor
 repo: https://github.com/Urist-Mc-Urist/hermes-context-monitor
-sha: cdf2c810285dcb967b946e6138d47476df57025c
+sha: 3354b172993d6402eb5d7f23d323c8a78d1d6e9a
 subdir: ""
 title: Context Monitor
 description: 'Desktop context monitor: shows exactly what each turn sent to the model. Attempt rows with
