@@ -84,8 +84,9 @@ standalone row with a branch pill.
 
 Subagent children nest beneath the row they belong to on a blue tint, with a
 child marker, the subagent id, the role, and the parent identity. Groups rank
-by their newest member's activity. The focused row and the selected row carry
-distinct markers. Escape or an outside click closes the panel.
+by their newest member's activity. The panel spans 340px to 520px wide and
+scrolls past 440px tall. The focused row and the selected row carry distinct
+markers. Escape or an outside click closes the panel.
 
 ### Summary band
 
@@ -444,6 +445,16 @@ wave closed that finding. The node harness reports OK 57.
 |---|---|
 | W19 audit | one operator note on the flat session list and the unclear branch and sub-agent shapes drove the round |
 | W19 closure | the finding closed in the wave 19 build |
+
+## Wave 20
+
+The operator reported cut-off row text in the picker panel. This wave
+widened and raised the panel. The node harness reports OK 57.
+
+| Row | Entry |
+|---|---|
+| W20 audit | one operator note on the dropdown size and the cut-off row text drove the round |
+| W20 closure | the note closed in the wave 20 build |
 
 ## Constraints
 

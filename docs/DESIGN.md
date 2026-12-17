@@ -690,6 +690,11 @@ children nest beneath the row they belong to on a blue tint. Groups rank by
 their newest member's activity, so a chain stays near its most recent
 session. The trigger prefers the resolved conversation title.
 
+Delta 2026-12-16, wave 20: operator nit on the picker panel. Grouped rows
+truncated their text at the old panel width. The panel now spans 340px to
+520px wide and scrolls past 440px tall. Presentation only. The wave 18 row
+fields and the wave 19 hierarchy stay the source.
+
 ## Implementation waves
 
 | Wave | Content | Gate |
