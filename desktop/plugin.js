@@ -2040,7 +2040,8 @@ function SearchPanel(props) {
  *  first, each continuation marked with an arrow on a purple tint. A lineage
  *  naming an absent member degrades to a standalone row with a branch pill.
  *  Subagent children nest beneath the row they belong to on a blue tint, with
- *  a child marker, the subagent id, the role, and the parent identity. Every
+ *  a sub-agent marker and the subagent id. The nesting and the group header
+ *  carry the parent identity, so the row does not restate it. Every
  *  row shows the request count and relative time inline. The focused session
  *  carries a focused marker; the selected row an accent border distinct from
  *  hover. Clicking a row selects it; the page closes the panel. */
@@ -2100,16 +2101,10 @@ function SessionPicker(props) {
             children: row.label,
           }),
           row.is_child
-            ? _jsx("span", { className: "ctxmon-marker ctxmon-marker-child", children: "child" })
+            ? _jsx("span", { className: "ctxmon-marker ctxmon-marker-child", children: "sub-agent" })
             : null,
           row.is_child && row.child_subagent_id
             ? _jsx("span", { className: "ctxmon-muted ctxmon-mono", children: row.child_subagent_id })
-            : null,
-          row.is_child && row.child_role
-            ? _jsx("span", { className: "ctxmon-role", children: row.child_role })
-            : null,
-          row.is_child && row.parent_label
-            ? _jsx("span", { className: "ctxmon-muted", children: "of " + row.parent_label })
             : null,
           row.rotated && !row.is_member
             ? _jsx("span", { className: "ctxmon-marker ctxmon-marker-branch", children: "branch" })

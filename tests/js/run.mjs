@@ -1537,13 +1537,15 @@ check('SessionPicker renders the trigger, the panel, and row selection', () => {
   assert(rowButtons[0].props.className.indexOf('ctxmon-prow-on') >= 0, 'selected state missing');
   assert(rootText.indexOf('12 req') >= 0, 'row request count missing');
   assert(rootText.indexOf('5m ago') >= 0, 'row relative time missing');
-  // The child row carries the child marker, subagent id, role, and parent.
+  // The child row carries the sub-agent marker and the subagent id. The role
+  // and the parent name are not restated; the nesting carries parentage.
   const childText = JSON.stringify(rowButtons[1]);
   assert(rowButtons[1].props.className.indexOf('ctxmon-prow-child') >= 0, 'child row class missing');
   assert(childText.indexOf('ctxmon-marker-child') >= 0, 'child marker missing');
+  assert(childText.indexOf('sub-agent') >= 0, 'the marker pill reads sub-agent');
   assert(childText.indexOf('sub_7') >= 0, 'child subagent id missing');
-  assert(childText.indexOf('reviewer') >= 0, 'child role missing');
-  assert(childText.indexOf('of Deploy plan') >= 0, 'parent identity missing');
+  assert(childText.indexOf('reviewer') < 0, 'the role pill is gone');
+  assert(childText.indexOf('of Deploy plan') < 0, 'the parent name is not restated');
   // The lineage group renders one header naming the conversation and size.
   const heads = collectNodes(openTree, [], 'ctxmon-pgroup-head');
   assert.strictEqual(heads.length, 1, 'one group header');
@@ -1565,7 +1567,7 @@ check('SessionPicker renders the trigger, the panel, and row selection', () => {
   const grandChild = JSON.stringify(rowButtons[4]);
   assert(rowButtons[4].props.className.indexOf('ctxmon-prow-child') >= 0, 'child row class missing');
   assert(grandChild.indexOf('sub_9') >= 0, 'nested child subagent id missing');
-  assert(grandChild.indexOf('of Legacy convo') >= 0, 'nested child parent missing');
+  assert(grandChild.indexOf('of Legacy convo') < 0, 'the nested child does not restate the parent');
   // Selecting a row calls the select callback with that row's id.
   for (let i = 0; i < rowButtons.length; i++) rowButtons[i].props.onClick();
   assert.deepStrictEqual(calls, [PICKER_ROOT_A, PICKER_CHILD_A, PICKER_PRE, PICKER_ROOT_B, PICKER_CHILD_B],
