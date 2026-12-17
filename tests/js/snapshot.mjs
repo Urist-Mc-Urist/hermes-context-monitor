@@ -141,8 +141,12 @@ globalThis.__CTXMON_QUERIES = {
   'hermes-context-monitor:sessions': {
     data: {
       sessions: [
-        { session_id: SID, request_count: 47, first_seen: 1767955000, last_activity: lastTurn.started_at },
-        { session_id: CHILD_SID, request_count: 3, first_seen: 1767956000, last_activity: 1767956100 },
+        { session_id: SID, request_count: 47, first_seen: 1767955000, last_activity: lastTurn.started_at,
+          parent_session_id: null, child_subagent_id: null, child_role: null,
+          children: [CHILD_SID], lineage: [SID] },
+        { session_id: CHILD_SID, request_count: 3, first_seen: 1767956000, last_activity: 1767956100,
+          parent_session_id: SID, child_subagent_id: 'sa-0-demo0001', child_role: 'leaf',
+          children: [], lineage: [CHILD_SID] },
       ],
       links: [{ parent_session_id: SID, child_session_id: CHILD_SID }],
     },
@@ -207,6 +211,7 @@ async function main() {
     SearchPanel: test.SearchPanel,
     SectionsPanel: test.SectionsPanel,
     SegmentBar: test.SegmentBar,
+    SessionPicker: test.SessionPicker,
     SummaryBand: test.SummaryBand,
     ToolsPanel: test.ToolsPanel,
     UsageBar: test.UsageBar,
