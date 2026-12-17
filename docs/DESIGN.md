@@ -648,6 +648,35 @@ The request bar renders the ordered message breakdown. The backend derives break
 
 The request bar scales against the context window when the displayed session is the focused session. context_max is not a captured field. It arrives from the session context_breakdown RPC for the focused session. Each segment takes its estTokens over context_max. The unfilled track shows the free context. When the messages overflow the window, every segment scales down proportionally so the fill clamps at 100 percent. A pinned session or a missing context_max keeps the bar self-relative.
 
+Delta 2026-12-16, wave 18: operator feedback on the session dropdown clarity,
+the dropped session titles, and the unclear child-parent links. This delta
+records what shipped. It overrides the session selection text above where they
+conflict.
+
+The header session select becomes a grouped session picker. A trigger button
+shows the current session label and request count and opens a panel below it.
+The panel lists root sessions by last activity and nests each subagent child
+under its parent. Each row shows the resolved label, the request count, and a
+relative last-activity time. A child row carries a child marker, the subagent
+id, the role, and the parent label, so the parent is never ambiguous. A
+rotated session names the session it continued from. The focused row and the
+selected row carry distinct markers. Escape or an outside click closes the
+panel.
+
+Session titles carry across the compaction lineage. The backend derives a
+lineage per session: the compaction conversation group, ordered oldest first,
+including the session itself. Two sessions share a group when a compactions
+row links them in either direction. The picker resolves a row title from the
+host title of the session or, when absent, the first titled member of its
+lineage. Every rotation of a conversation therefore shows the conversation
+title instead of a bare id.
+
+The backend enriches GET /sessions. Each session row gains parent_session_id,
+child_subagent_id, child_role, a children array, and a lineage array. The
+child fields and the children list derive from the subagent links. The lineage
+derives from the compactions table. list_sessions stays available. The route
+stays backward compatible. The dashboard reader stays read-only.
+
 ## Implementation waves
 
 | Wave | Content | Gate |

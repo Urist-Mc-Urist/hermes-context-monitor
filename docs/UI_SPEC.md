@@ -44,7 +44,7 @@ Zones top to bottom. The page column fills the viewport.
 
 | Zone | Height | Content |
 |---|---|---|
-| header | auto | icon, title, session select, follow link, search toggle |
+| header | auto | icon, title, session picker, follow link, search toggle |
 | summary | auto | live context KPIs and the growth sparkline |
 | grid | 1fr | attempts column plus five detail panels |
 | footer | auto | store stats, clear action |
@@ -70,9 +70,18 @@ panels cap at 320px. The summary band wraps its KPI groups.
 
 ### Header
 
-Icon, title, session select, and the follow link stay from wave 11. The search
-toggle joins the left packed group, so the right edge stays clear. The toggle
-carries an aria-label and title.
+Icon, title, the session picker, and the follow link stay from wave 11. The
+search toggle joins the left packed group, so the right edge stays clear. The
+toggle carries an aria-label and title.
+
+The session picker replaces the native select in wave 18. A trigger button
+shows the current session label and request count and opens a panel below it.
+The panel lists root sessions by last activity and nests each subagent child
+under its parent. Each row shows the resolved label, the request count, and a
+relative time. A child row carries a child marker, the subagent id, the role,
+and the parent label. A rotated session names the session it continued from.
+The focused row and the selected row carry distinct markers. Escape or an
+outside click closes the panel.
 
 ### Summary band
 
@@ -319,7 +328,7 @@ Row click selects the attempt, as today. Panel rows expand in place, one item
 per panel, remounted per attempt. Bar segment hover outlines the entered
 segment and names it after a 1 s delay. Mouse leave clears the outline, the
 tooltip, and the timer. The search overlay closes on result pick or
-Escape. The select pins the session, the follow link releases the pin. No
+Escape. The picker pins the session, the follow link releases the pin. No
 other gesture changes state.
 
 ## States and degradation
@@ -335,7 +344,7 @@ The ladder in docs/DESIGN.md holds. Additions:
 
 ## Accessibility
 
-Every row and control stays a real button or input. The select carries an
+Every row and control stays a real button or input. The picker trigger carries an
 aria-label. The search toggle carries an aria-label and title. The overlay is
 a dialog with focus moved in on open and returned on close. The sparkline is
 aria-hidden next to its text label. Focus order follows visual order.
@@ -410,6 +419,17 @@ and the window scaling closed in this wave. The node harness reports OK 50.
 |---|---|
 | W17 audit | three operator notes on the header bar gradients, the request bar aggregation, and the window scaling drove the round |
 | W17 closure | all three notes closed in the wave 17 build |
+
+## Wave 18
+
+Operator notes on the session dropdown navigability, the dropped session
+titles, and the unclear child-parent links closed in this wave. The node
+harness reports OK 55.
+
+| Row | Entry |
+|---|---|
+| W18 audit | three operator notes on the session dropdown navigability, the lost session titles, and the unclear child-parent links drove the round |
+| W18 closure | all three notes closed in the wave 18 build |
 
 ## Constraints
 

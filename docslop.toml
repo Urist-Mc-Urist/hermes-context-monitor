@@ -18,7 +18,8 @@ default = 900
 "docs/DESIGN.md" = 11875
 # UI spec sheet for wave 12, v2 measured 2517 on 2026-12-11. The wave 12
 # verification table measured 2723, raised 2600 -> 2800 in the same commit.
-"docs/UI_SPEC.md" = 5000
+# Wave 18 picker section measured 5112, raised 5000 -> 5700 in the same commit.
+"docs/UI_SPEC.md" = 5700
 "README.md" = 700
 "AGENTS.md" = 375
 "docs/WRITING.md" = 1000
