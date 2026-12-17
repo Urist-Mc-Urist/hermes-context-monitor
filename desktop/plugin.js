@@ -1,5 +1,5 @@
 /**
- * Context Monitor - desktop UI, wave 16.
+ * Context Monitor - desktop UI, wave 17.
  *
  * One page that fills the viewport: header, summary band, a grid of panels,
  * and a footer. The search overlay opens over the grid without a layout row.
@@ -16,14 +16,18 @@
  *
  * Magnitude reads as bars. Sections and tools rows carry facts only and a
  * leading-edge ribbon in their header bar segment color. Both detail panels
- * carry a full-width header bar below the panel head. Sections step the cyan
- * hue family with the index. Tools spread a categorical wheel: hues step
- * evenly around the wheel, saturation steps down the index, and each step's
- * lightness is solved so the relative luminance holds 3:1 or better against
- * both card backgrounds. Each attempt row carries a stacked token usage bar
- * when its breakdown is present. Hovering a bar segment outlines it and
- * names it after a 1 s delay. Role chips tint by role. Selection draws an
- * accent border plus the hover fill.
+ * carry a full-width header bar below the panel head. Both bars share one
+ * qualitative palette: 12 hues 30 degrees apart, assigned greedily so the
+ * unused color farthest from the previous pick follows each one, and every
+ * step's lightness is solved so the relative luminance holds 3:1 or better
+ * against both card backgrounds. Each attempt row carries an ordered token
+ * bar when its breakdown carries a message sequence: one segment per message
+ * in stored order, colored by role, sized by estimated tokens. The bar scales
+ * against the context window while the displayed session is the focused
+ * session, and falls back to the aggregated bar and self-relative widths
+ * otherwise. Hovering a bar segment outlines it and names it after a 1 s
+ * delay. Role chips tint by role. Selection draws an accent border plus the
+ * hover fill.
  *
  * Styling is self-contained. The desktop app builds Tailwind at build time
  * from its own sources, so plugin-only utility classes never compile. The
@@ -64,17 +68,30 @@ const STALE_MS = 60000;
 const TITLES_STALE_MS = 300000;
 const TITLES_LIMIT = 200;
 const TOOLTIP_DELAY_MS = 1000;
-// Panel header bar palettes. Sections keep the cyan hue family of the usage
-// bar prompt segment. The operator released the single-hue constraint for
-// tools in wave 16: the tools bar spreads hues evenly around the wheel from
-// the offset, steps saturation down the index, and solves each step's
-// lightness so the relative luminance lands on a target that steps up the
-// index. Both windows keep every step at 3:1 or better against both card
-// backgrounds (#ffffff and #1d1f26), measured 2026-12-16 across the full
-// step path at counts 1 to 12. Both palettes are deterministic: the same
-// inputs produce the same colors.
-const SECTION_BAR_FAMILY = { hueFrom: 176, hueTo: 208, satFrom: 42, satTo: 70, ligFrom: 32.5, ligTo: 57 };
-const TOOL_BAR_WHEEL = { hueOffset: 20, satFrom: 70, satTo: 45, lumFrom: 0.16, lumTo: 0.28 };
+// Panel header bar palettes. Wave 17 drops panel hue ownership: sections no
+// longer keep the cyan family and tools no longer keep the orange wheel,
+// because adjacent distinctness matters more than panel identity. Both bars
+// share one qualitative palette. The 12 hues sit 30 degrees apart from the
+// offset at fixed saturation. Each hue carries a luminance target cycled over
+// five levels inside the band that holds 3:1 or better against both card
+// backgrounds (#ffffff and #1d1f26). The (i * 7) % 5 cycle is coprime with
+// the greedy hue steps, so adjacent picks never share a luminance level.
+// Counts above 12 double the pool: every hue gains a second variant whose
+// luminance shifts by 0.07 to the other side of the band centre, so a
+// repeated hue keeps a visible gap. The greedy assignment starts at candidate
+// 0 and always takes the unused candidate farthest from the previous pick in
+// RGB distance, so adjacent segments sit as far apart as the palette allows.
+// Measured 2026-12-16 across counts 1 to 36: the closest adjacent pair keeps
+// 161 RGB distance and CIE dE76 78, and every step keeps 3.33:1 on light and
+// 3.35:1 on dark. Deterministic: the same count produces the same colors.
+const BAR_PALETTE = {
+  hueOffset: 25,
+  hueStep: 30,
+  sat: 70,
+  lumTargets: [0.165, 0.265, 0.195, 0.235, 0.175],
+  variantShift: 0.07,
+  variantSplit: 0.2,
+};
 
 let CTX = null;
 
@@ -218,11 +235,12 @@ function bdNum(value) {
   return typeof value === "number" && isFinite(value) && value > 0 ? value : 0;
 }
 
-/** Stacked usage bar segments from a turn breakdown. Segment order and colors
- *  are frozen. Memory folds into the prompt segment for color, so the prompt
- *  segment carries the whole system prompt. Widths are estTokens shares of the
- *  row total. Null when the breakdown is null or carries no tokens, so the row
- *  degrades to totals and draws no bar. */
+/** Stacked usage bar segments from a turn breakdown: the fallback path for
+ *  rows stored before the ordered sequence key existed. Segment order and
+ *  colors are frozen. Memory folds into the prompt segment for color, so the
+ *  prompt segment carries the whole system prompt. Widths are estTokens
+ *  shares of the row total. Null when the breakdown is null or carries no
+ *  tokens, so the row degrades to totals and draws no bar. */
 function usageSegments(breakdown) {
   if (!breakdown || typeof breakdown !== "object") return null;
   const systemChars = bdNum(breakdown.system_chars);
@@ -252,6 +270,78 @@ function usageSegments(breakdown) {
     segments[i].percent = (segments[i].tokens / totalTokens) * 100;
   }
   return segments;
+}
+
+/** Frozen role colors for the ordered request bar: the existing role chip and
+ *  usage colors. Unknown roles take the tertiary neutral. */
+const ROLE_BAR_COLORS = {
+  system: "var(--ui-cyan, #4c7f8c)",
+  user: "var(--ui-blue, #0053fd)",
+  assistant: "var(--ui-purple, #9e94d5)",
+  tool: "var(--ui-orange, #db704b)",
+};
+const ROLE_BAR_OTHER = "var(--ui-text-tertiary, #7c7c88)";
+
+/** Ordered message segments from a turn breakdown sequence. One segment per
+ *  message in stored order, colored by role, sized by the estTokens of the
+ *  message chars. Tool schemas are not segments: the tools panel covers them.
+ *  Null when the sequence is absent, empty, or carries no tokens, so the
+ *  caller falls back to the aggregated bar. Malformed entries are skipped and
+ *  never crash the bar. */
+function sequenceSegments(breakdown) {
+  if (!breakdown || typeof breakdown !== "object") return null;
+  const sequence = breakdown.sequence;
+  if (!Array.isArray(sequence) || sequence.length === 0) return null;
+  const segments = [];
+  let totalTokens = 0;
+  for (let i = 0; i < sequence.length; i++) {
+    const entry = sequence[i];
+    if (!entry || typeof entry !== "object") continue;
+    const role = typeof entry.role === "string" && entry.role ? entry.role : "other";
+    const chars = bdNum(entry.chars);
+    const tokens = estTokens(chars);
+    totalTokens += tokens;
+    segments.push({
+      key: role + ":" + i,
+      label: role + " · ~" + compact(tokens) + " tok",
+      chars: chars,
+      tokens: tokens,
+      color: ROLE_BAR_COLORS[role] || ROLE_BAR_OTHER,
+      percent: 0,
+    });
+  }
+  if (segments.length === 0 || totalTokens <= 0) return null;
+  for (let i = 0; i < segments.length; i++) {
+    segments[i].percent = (segments[i].tokens / totalTokens) * 100;
+  }
+  return segments;
+}
+
+/** Window-relative widths for the ordered bar. The track represents the
+ *  context window: each segment takes its estTokens share of context_max and
+ *  the unfilled remainder of the track is the free context. The fill clamps
+ *  at 100 by scaling every segment down proportionally when the messages
+ *  overflow the window. Returns the segments unchanged when context_max is
+ *  missing or zero, so the bar stays self-relative. */
+function windowSegments(segments, contextMax) {
+  if (typeof contextMax !== "number" || !isFinite(contextMax) || contextMax <= 0) {
+    return segments;
+  }
+  let totalTokens = 0;
+  for (let i = 0; i < segments.length; i++) totalTokens += segments[i].tokens;
+  const factor = totalTokens > contextMax ? contextMax / totalTokens : 1;
+  const out = [];
+  for (let i = 0; i < segments.length; i++) {
+    out.push({
+      key: segments[i].key,
+      label: segments[i].label,
+      chars: segments[i].chars,
+      tokens: segments[i].tokens,
+      color: segments[i].color,
+      percent: (segments[i].tokens * factor / contextMax) * 100,
+    });
+  }
+  return out;
 }
 
 function fmtAt(epochSeconds) {
@@ -442,6 +532,16 @@ function hslToHex(h, s, l) {
   return "#" + channel(rgb[0]) + channel(rgb[1]) + channel(rgb[2]);
 }
 
+/** Parse a "#rrggbb" hex into 0..255 integer channels. Feeds the palette
+ *  greedy assignment distance. */
+function hexToRgb(hex) {
+  return [
+    parseInt(hex.slice(1, 3), 16),
+    parseInt(hex.slice(3, 5), 16),
+    parseInt(hex.slice(5, 7), 16),
+  ];
+}
+
 /** WCAG sRGB linear channel value for the relative luminance. */
 function srgbLinear(value) {
   return value <= 0.03928 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
@@ -467,40 +567,77 @@ function solveLightness(h, s, targetLuminance) {
   return (lo + hi) / 2;
 }
 
-/** Hue family for the sections header bar. Hue, saturation, and lightness step
- *  together from one end of the family window to the other, so every adjacent
- *  pair differs on all three channels. The caller's window keeps every step at
- *  3:1 or better against both card backgrounds. Every step follows the
- *  var-with-fallback pattern with a hex fallback, so the host can override
- *  step tokens. A single segment steps to the midpoint of the family. */
-function headerBarColors(kind, family, count) {
-  const colors = [];
-  for (let i = 0; i < count; i++) {
-    const t = count > 1 ? i / (count - 1) : 0.5;
-    const hue = family.hueFrom + (family.hueTo - family.hueFrom) * t;
-    const sat = family.satFrom + (family.satTo - family.satFrom) * t;
-    const lig = family.ligFrom + (family.ligTo - family.ligFrom) * t;
-    colors.push("var(--ctxmon-" + kind + "-" + i + ", " + hslToHex(hue, sat, lig) + ")");
-  }
-  return colors;
+/** The second variant luminance for a repeated hue: shift to the other side
+ *  of the band centre so two variants of one hue never collapse into one
+ *  color. The shifted target stays inside the measured contrast band. */
+function variantLuminance(lum, palette) {
+  return lum <= palette.variantSplit ? lum + palette.variantShift : lum - palette.variantShift;
 }
 
-/** Categorical palette for the tools header bar. Hues step evenly around the
- *  wheel from the offset, so adjacent segments sit 360/count degrees apart.
- *  Saturation steps down the index, and the lightness solve lands every step
- *  on a luminance target that steps up the index inside the band that holds
- *  3:1 or better against both card backgrounds. Every step follows the
- *  var-with-fallback pattern with a hex fallback. One segment steps the wheel
- *  midpoint. Deterministic: the same count produces the same colors. */
-function wheelBarColors(kind, wheel, count) {
+/** Candidate colors for one header bar: the 12 palette hues, plus a shifted
+ *  luminance variant per hue when the count exceeds the 12 hues. */
+function barCandidates(palette, count) {
+  const cands = [];
+  for (let i = 0; i < 12; i++) {
+    const hue = (palette.hueOffset + palette.hueStep * i) % 360;
+    const lum = palette.lumTargets[(i * 7) % palette.lumTargets.length];
+    cands.push({ hue: hue, lum: lum });
+    if (count > 12) cands.push({ hue: hue, lum: variantLuminance(lum, palette) });
+  }
+  return cands;
+}
+
+/** The resolved hex of one candidate: the lightness solve lands the hue on
+ *  its luminance target inside the contrast band. */
+function candidateHex(cand, palette) {
+  return hslToHex(cand.hue, palette.sat, solveLightness(cand.hue, palette.sat, cand.lum));
+}
+
+/** RGB distance between two hex colors on the 0..255 scale. */
+function rgbDistance(hexA, hexB) {
+  const a = hexToRgb(hexA);
+  const b = hexToRgb(hexB);
+  const dr = a[0] - b[0];
+  const dg = a[1] - b[1];
+  const db = a[2] - b[2];
+  return Math.sqrt(dr * dr + dg * dg + db * db);
+}
+
+/** The header bar palette for one panel: one color string per segment. The
+ *  greedy assignment walks the candidate pool from candidate 0 and always
+ *  takes the unused candidate farthest from the previous pick in RGB
+ *  distance, so adjacent segments are maximally distinct. Counts above the
+ *  pool size cycle the assignment. Every step follows the var-with-fallback
+ *  pattern with a hex fallback, so the host can override step tokens.
+ *  Deterministic: the same count produces the same colors. */
+function barColors(kind, palette, count) {
+  if (count <= 0) return [];
+  const cands = barCandidates(palette, count);
+  const used = [];
+  for (let i = 0; i < cands.length; i++) used.push(false);
+  const order = [0];
+  used[0] = true;
+  let cur = 0;
+  for (let n = 1; n < Math.min(count, cands.length); n++) {
+    const curHex = candidateHex(cands[cur], palette);
+    let best = -1;
+    let bestDist = -1;
+    for (let j = 0; j < cands.length; j++) {
+      if (used[j]) continue;
+      const dist = rgbDistance(curHex, candidateHex(cands[j], palette));
+      if (dist > bestDist) {
+        bestDist = dist;
+        best = j;
+      }
+    }
+    used[best] = true;
+    order.push(best);
+    cur = best;
+  }
   const colors = [];
   for (let i = 0; i < count; i++) {
-    const t = count > 1 ? i / (count - 1) : 0.5;
-    const hue = (wheel.hueOffset + i * 360 / count) % 360;
-    const sat = wheel.satFrom + (wheel.satTo - wheel.satFrom) * t;
-    const lum = wheel.lumFrom + (wheel.lumTo - wheel.lumFrom) * t;
-    const lig = solveLightness(hue, sat, lum);
-    colors.push("var(--ctxmon-" + kind + "-" + i + ", " + hslToHex(hue, sat, lig) + ")");
+    const cand = cands[order[i % order.length]];
+    colors.push("var(--ctxmon-" + kind + "-" + i + ", " + candidateHex(cand, palette) + ")");
   }
   return colors;
 }
@@ -866,13 +1003,21 @@ function SegmentBar(props) {
   return _jsx("span", { className: props.className, children: children });
 }
 
-/** Stacked token usage bar for one attempt row. Segments follow the frozen
- *  order and colors; widths are estTokens shares of the row total. Per
- *  segment hover outlines the segment and names it after a 1 s delay. The
- *  whole-bar breakdown title is superseded by the segment tooltip. Renders
- *  nothing when the breakdown is null, so the row degrades to totals. */
+/** Stacked token usage bar for one attempt row. The ordered path: when the
+ *  breakdown carries a sequence, one segment renders per message in stored
+ *  order, colored by role. When contextMax is known, widths scale against the
+ *  window and the unfilled track shows the free context. The fallback path:
+ *  without a sequence the row renders the aggregated bar, self-relative.
+ *  Per segment hover outlines the segment and names it after a 1 s delay.
+ *  Renders nothing when the breakdown carries no tokens, so the row degrades
+ *  to totals. */
 function UsageBar(props) {
-  const segments = usageSegments(props.breakdown);
+  let segments = sequenceSegments(props.breakdown);
+  if (segments) {
+    segments = windowSegments(segments, props.contextMax);
+  } else {
+    segments = usageSegments(props.breakdown);
+  }
   if (!segments) return null;
   return _jsx(SegmentBar, { className: "ctxmon-usagebar", segments: segments });
 }
@@ -977,8 +1122,9 @@ function SummaryBand(props) {
 /** The attempts panel: every captured API request for the selected session.
  *  Each row is two fixed lines: status, chronological number, time, delta
  *  chip, status text, duration on top; aux chip, tools, messages, prompt
- *  size, host estimate, and model below. A stacked token usage bar sits
- *  under the facts when the turn carries a breakdown. The number is the
+ *  size, host estimate, and model below. An ordered token bar sits under the
+ *  facts when the turn carries a breakdown sequence, and it scales against
+ *  the context window while contextMax is known. The number is the
  *  1-based position in the turns list, which the backend sorts by
  *  started_at ASC, so labels never reuse or skip across session rotation.
  *  Clicking a row selects it for the detail panels. Rows carry no native
@@ -1031,7 +1177,7 @@ function AttemptsPanel(props) {
                   return _jsx("span", { children: fact }, fact);
                 })),
                 }),
-                _jsx(UsageBar, { breakdown: turn.breakdown }),
+                _jsx(UsageBar, { breakdown: turn.breakdown, contextMax: props.contextMax }),
               ],
             }, turn.api_request_id);
           }) })
@@ -1089,9 +1235,9 @@ function sectionKey(section) {
 /** System prompt sections. Each row carries the section label, chars, and
  *  token estimate, plus a ribbon in its header bar segment color. A
  *  full-width header bar below the panel head shows each section share of
- *  the prompt in the cyan hue family. Clicking a row expands the section
- *  text in place, one item open at a time. The page remounts the panel per
- *  attempt. */
+ *  the prompt in the shared qualitative palette. Clicking a row expands the
+ *  section text in place, one item open at a time. The page remounts the
+ *  panel per attempt. */
 function SectionsPanel(props) {
   const sections = (props.detail && props.detail.sections) || [];
   const [openKey, setOpenKey] = useState(null);
@@ -1099,7 +1245,7 @@ function SectionsPanel(props) {
   for (let i = 0; i < sections.length; i++) {
     totalChars += Math.max(0, (sections[i].end || 0) - (sections[i].start || 0));
   }
-  const colors = headerBarColors("sec", SECTION_BAR_FAMILY, sections.length);
+  const colors = barColors("sec", BAR_PALETTE, sections.length);
   const headerSegments = sections.map(function (section, index) {
     const chars = Math.max(0, (section.end || 0) - (section.start || 0));
     return {
@@ -1146,14 +1292,14 @@ function SectionsPanel(props) {
 /** Tool schemas sent. Rows sort by client-computed schema size descending.
  *  Each row carries a ribbon in its header bar segment color. A full-width
  *  header bar below the panel head shows each schema size in the
- *  categorical wheel palette, measured against the largest schema as today.
+ *  shared qualitative palette, measured against the largest schema as today.
  *  Clicking a row expands the full schema in place. */
 function ToolsPanel(props) {
   const tools = (props.detail && props.detail.tools) || [];
   const [openKey, setOpenKey] = useState(null);
   const rows = sortedTools(tools);
   const maxSize = rows.length ? rows[0].size : 0;
-  const colors = wheelBarColors("tool", TOOL_BAR_WHEEL, rows.length);
+  const colors = barColors("tool", BAR_PALETTE, rows.length);
   const headerSegments = rows.map(function (row, index) {
     const key = toolName(row.tool) || "(unnamed)";
     return {
@@ -1781,6 +1927,19 @@ function ContextMonitorPage() {
     refetchOnWindowFocus: false,
   });
 
+  // The context window only exists for the focused session: it arrives with
+  // the live breakdown RPC. Scale the request bars against the window only
+  // while the displayed session is the focused session; a pinned other
+  // session keeps self-relative bars. A missing or zero context_max also
+  // keeps the bars self-relative.
+  const displayedIsFocused = Boolean(session && focusedSession &&
+    session.session_id === focusedSession.session_id);
+  const focusedContextMax = displayedIsFocused && breakdownQ.data &&
+    typeof breakdownQ.data.context_max === "number" &&
+    isFinite(breakdownQ.data.context_max) && breakdownQ.data.context_max > 0
+    ? breakdownQ.data.context_max
+    : 0;
+
   const captureDisabled = Boolean(health) && health.capture_enabled === false;
   const backendMissing = Boolean(healthQ.error) && !health;
 
@@ -1841,6 +2000,7 @@ function ContextMonitorPage() {
   if (session) {
     middle = _jsxs("div", { className: "ctxmon-grid", children: [
       _jsx(AttemptsPanel, {
+        contextMax: focusedContextMax,
         detail: detailQ.data,
         onSelect: setSelectedRid,
         selectedId: effectiveRid,
@@ -1959,8 +2119,7 @@ export default {
 // the pure logic and shallow components without a React runtime.
 export const __test = {
   TOOLTIP_DELAY_MS,
-  SECTION_BAR_FAMILY,
-  TOOL_BAR_WHEEL,
+  BAR_PALETTE,
   SUMMARY_MARKER,
   SUMMARY_END_MARKER,
   STRUCTURAL_HEADS,
@@ -1987,6 +2146,7 @@ export const __test = {
   UsageBar,
   attemptFacts,
   auxChipClass,
+  barColors,
   childMap,
   compact,
   compactionDiff,
@@ -2001,7 +2161,6 @@ export const __test = {
   fmtDuration,
   fmtStamp,
   fmtTime,
-  headerBarColors,
   hslToHex,
   hslToRgb,
   messageChars,
@@ -2012,6 +2171,7 @@ export const __test = {
   rgbLuminance,
   roleClass,
   segmentClass,
+  sequenceSegments,
   sessionIdShape,
   sessionLabel,
   sharePercent,
@@ -2029,5 +2189,5 @@ export const __test = {
   toolSizeBytes,
   usagePercent,
   usageSegments,
-  wheelBarColors,
+  windowSegments,
 };

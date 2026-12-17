@@ -4,13 +4,15 @@
 // stub @hermes/plugin-sdk and react packages in tests/js/node_modules.
 // Checks: registration shape, palette navigation, pure logic, session
 // mapping, title mapping, chronological numbering, the inline attempt facts,
-// the aux chip, the usage bar helper and render, the segment hover
+// the aux chip, the usage bar helpers and render, the ordered sequence bar,
+// the window scaling math and its displayed==focused gate, the segment hover
 // controller and segment bar, the delta chip and sparkline helpers, the
 // compaction diff helper and link row, the two-stage compaction summary
-// extraction, shallow page renders, the panel header bar slot, the sections
-// hue family and the tools wheel palette, the row ribbons, the title-free
-// request rows, the panels, the raw copy button, the summary band, status
-// chip, and the socket accelerator.
+// extraction, shallow page renders, the panel header bar slot, the shared
+// header bar palette with its adjacent-distinctness and contrast
+// measurements, the row ribbons, the title-free request rows, the panels,
+// the raw copy button, the summary band, status chip, and the socket
+// accelerator.
 //
 // Usage: node tests/js/run.mjs   (exit 0 and a final "OK <n>" on success)
 
@@ -261,6 +263,139 @@ check('usage bar draws nothing without a breakdown', () => {
   assert.strictEqual(bar.props.title, undefined, 'whole-bar title must be gone');
 });
 
+check('ordered request bar renders one segment per message in order', () => {
+  const t = __test;
+  // The frozen backend schema: sequence is an ordered array of
+  // { role, chars }, one entry per message in stored order.
+  const breakdown = {
+    system_chars: 20000, memory_chars: 4000, prompt_other_chars: 16000,
+    tools_chars: 4000, user_chars: 2000, assistant_chars: 4000,
+    tool_chars: 8000, other_chars: 0,
+    sequence: [
+      { role: 'system', chars: 20000 },
+      { role: 'user', chars: 800 },
+      { role: 'assistant', chars: 1200 },
+      { role: 'tool', chars: 3000 },
+      { role: 'tool', chars: 5000 },
+      { role: 'assistant', chars: 2800 },
+      { role: 'user', chars: 1200 },
+    ],
+  };
+  const segments = t.sequenceSegments(breakdown);
+  assert(Array.isArray(segments), 'segments must be an array');
+  assert.strictEqual(segments.length, 7, 'one segment per message');
+  // Role colors reuse the existing role chip colors.
+  assert.strictEqual(segments[0].color, 'var(--ui-cyan, #4c7f8c)', 'system segment is cyan');
+  assert.strictEqual(segments[1].color, 'var(--ui-blue, #0053fd)', 'user segment is blue');
+  assert.strictEqual(segments[2].color, 'var(--ui-purple, #9e94d5)', 'assistant segment is purple');
+  assert.strictEqual(segments[3].color, 'var(--ui-orange, #db704b)', 'tool segment is orange');
+  assert.strictEqual(segments[4].color, 'var(--ui-orange, #db704b)', 'second tool segment is orange');
+  assert.strictEqual(segments[5].color, 'var(--ui-purple, #9e94d5)', 'assistant segment is purple');
+  assert.strictEqual(segments[6].color, 'var(--ui-blue, #0053fd)', 'user segment is blue');
+  // Segment size is the message relative size: estTokens = round(chars / 4).
+  assert.strictEqual(segments[0].tokens, 5000, 'estTokens of 20000 chars');
+  assert.strictEqual(segments[1].tokens, 200, 'estTokens of 800 chars');
+  assert.strictEqual(segments[3].tokens, 750, 'estTokens of 3000 chars');
+  assert.strictEqual(segments[4].tokens, 1250, 'estTokens of 5000 chars');
+  // Stored order is preserved: the key carries the sequence index.
+  assert.strictEqual(segments[0].key, 'system:0');
+  assert.strictEqual(segments[4].key, 'tool:4');
+  // Unknown roles take the tertiary neutral.
+  const odd = t.sequenceSegments({ sequence: [{ role: 'weird', chars: 400 }, { role: 'user', chars: 400 }] });
+  assert.strictEqual(odd[0].color, 'var(--ui-text-tertiary, #7c7c88)', 'unknown role is neutral');
+  assert.strictEqual(odd[1].color, 'var(--ui-blue, #0053fd)', 'known role keeps its color');
+  // Self-relative percents tile 100.
+  let pctSum = 0;
+  for (let i = 0; i < segments.length; i++) pctSum += segments[i].percent;
+  assert(Math.abs(pctSum - 100) < 1e-9, 'percents must sum to 100');
+  // Tool schemas are not segments: seven messages draw seven segments even
+  // though the breakdown carries tools_chars.
+  assert.strictEqual(segments.length, breakdown.sequence.length, 'no tools segment is added');
+});
+
+check('ordered bar falls back to the aggregated bar on old rows', () => {
+  const t = __test;
+  assert.strictEqual(t.sequenceSegments(null), null, 'null breakdown has no sequence');
+  assert.strictEqual(t.sequenceSegments({}), null, 'empty breakdown has no sequence');
+  assert.strictEqual(t.sequenceSegments({ sequence: null }), null, 'null sequence falls back');
+  assert.strictEqual(t.sequenceSegments({ sequence: [] }), null, 'empty sequence falls back');
+  assert.strictEqual(t.sequenceSegments({ sequence: [{ role: 'user', chars: 0 }] }), null, 'zero tokens falls back');
+  // Malformed entries are skipped and never crash the bar.
+  const odd = t.sequenceSegments({ sequence: [null, { role: 'user', chars: 400 }, 42, { chars: 800 }] });
+  assert.strictEqual(odd.length, 2, 'malformed entries are skipped');
+  assert.strictEqual(odd[0].color, 'var(--ui-blue, #0053fd)', 'the valid entry keeps its role color');
+  assert.strictEqual(odd[1].color, 'var(--ui-text-tertiary, #7c7c88)', 'a missing role is neutral');
+  // Old rows keep rendering the aggregated bar.
+  const oldRow = t.UsageBar({ breakdown: { system_chars: 8000 } });
+  assert(oldRow !== null, 'old row still draws the aggregated bar');
+  assert.strictEqual(oldRow.props.segments.length, 6, 'aggregated bar keeps six segments');
+  assert.strictEqual(oldRow.props.segments[0].label, 'prompt', 'aggregated order stays frozen');
+  // New rows draw one segment per message.
+  const newRow = t.UsageBar({
+    breakdown: { sequence: [{ role: 'user', chars: 400 }, { role: 'assistant', chars: 800 }] },
+  });
+  assert.strictEqual(newRow.props.segments.length, 2, 'new row draws one segment per message');
+  assert.strictEqual(newRow.props.segments[0].label.indexOf('user'), 0, 'segment label names the role');
+});
+
+check('window scaling: widths are window shares, clamped at 100', () => {
+  const t = __test;
+  const segments = [
+    { key: 'a', label: 'a', chars: 400, tokens: 100, color: '#111111', percent: 12.5 },
+    { key: 'b', label: 'b', chars: 800, tokens: 200, color: '#222222', percent: 25 },
+    { key: 'c', label: 'c', chars: 2800, tokens: 700, color: '#333333', percent: 62.5 },
+  ];
+  // The track represents the window: each width is estTokens / context_max.
+  const scaled = t.windowSegments(segments, 1000);
+  assert.strictEqual(scaled[0].percent, 10, '100 tokens of a 1000-token window');
+  assert.strictEqual(scaled[1].percent, 20, '200 tokens of a 1000-token window');
+  assert.strictEqual(scaled[2].percent, 70, '700 tokens of a 1000-token window');
+  // The unfilled remainder of the track is the free context: a 1000-token
+  // message set in a 2000-token window fills half the track.
+  const half = t.windowSegments(segments, 2000);
+  let halfSum = 0;
+  for (let i = 0; i < half.length; i++) halfSum += half[i].percent;
+  assert(Math.abs(halfSum - 50) < 1e-9, 'the free context fills the unfilled track');
+  assert(halfSum <= 100 + 1e-9, 'fill must not exceed the window');
+  // Overflow clamps the fill at 100 by scaling every segment down.
+  const over = t.windowSegments(segments, 500);
+  assert.strictEqual(over[0].percent, 10, 'clamp scales the first segment');
+  assert.strictEqual(over[1].percent, 20, 'clamp scales the second segment');
+  assert.strictEqual(over[2].percent, 70, 'clamp scales the third segment');
+  let overSum = 0;
+  for (let i = 0; i < over.length; i++) overSum += over[i].percent;
+  assert(Math.abs(overSum - 100) < 1e-9, 'overflow clamps the fill to exactly 100');
+  // Unknown or zero window keeps the bar self-relative.
+  assert.strictEqual(t.windowSegments(segments, 0), segments, 'zero window keeps self-relative');
+  assert.strictEqual(t.windowSegments(segments, null), segments, 'null window keeps self-relative');
+  assert.strictEqual(t.windowSegments(segments, undefined), segments, 'missing window keeps self-relative');
+});
+
+check('usage bar scales against the window only when contextMax is known', () => {
+  const t = __test;
+  const breakdown = {
+    sequence: [
+      { role: 'system', chars: 40000 },
+      { role: 'user', chars: 4000 },
+    ],
+  };
+  // With a window, widths are shares of the window: 10000 and 1000 tokens
+  // of a 200000-token window.
+  const scaled = t.UsageBar({ breakdown: breakdown, contextMax: 200000 });
+  assert.strictEqual(scaled.props.segments.length, 2, 'one segment per message');
+  assert.strictEqual(scaled.props.segments[0].percent, 5, '10000 / 200000 of the window');
+  assert.strictEqual(scaled.props.segments[1].percent, 0.5, '1000 / 200000 of the window');
+  // Without a window, widths stay self-relative shares of the messages.
+  const plain = t.UsageBar({ breakdown: breakdown });
+  assert(Math.abs(plain.props.segments[0].percent - (10000 / 11000) * 100) < 1e-9, 'self-relative first share');
+  assert(Math.abs(plain.props.segments[1].percent - (1000 / 11000) * 100) < 1e-9, 'self-relative second share');
+  // The aggregated fallback path ignores the window: old rows stay
+  // self-relative.
+  const oldRow = t.UsageBar({ breakdown: { system_chars: 40000 }, contextMax: 200000 });
+  assert.strictEqual(oldRow.props.segments.length, 6, 'old rows keep the aggregated bar');
+  assert.strictEqual(oldRow.props.segments[0].percent, 100, 'aggregated bar stays self-relative');
+});
+
 check('segment hover controller delays the tooltip by exactly 1000 ms', () => {
   const t = __test;
   const states = [];
@@ -477,82 +612,81 @@ function contrastWith(hex, bg) {
   return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
 }
 
-check('sections header bar colors spread one hue family and hold 3:1 contrast', () => {
+// CIE Lab (D65) for the CIE76 adjacent-distinctness measure.
+function srgbToLab(hex) {
+  const body = hex.charAt(0) === '#' ? hex.slice(1) : hex;
+  const chan = (offset) => {
+    const v = parseInt(body.slice(offset, offset + 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  const r = chan(0), g = chan(2), b = chan(4);
+  const x = 0.4124564 * r + 0.3575761 * g + 0.1804375 * b;
+  const y = 0.2126729 * r + 0.7151522 * g + 0.0721750 * b;
+  const z = 0.0193339 * r + 0.1191920 * g + 0.9503041 * b;
+  const f = (t) => t > Math.pow(6 / 29, 3) ? Math.cbrt(t) : t / (3 * Math.pow(6 / 29, 2)) + 4 / 29;
+  const fx = f(x / 0.95047), fy = f(y), fz = f(z / 1.08883);
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+}
+function dE76(hexA, hexB) {
+  const a = srgbToLab(hexA), b = srgbToLab(hexB);
+  return Math.sqrt(Math.pow(a[0] - b[0], 2) + Math.pow(a[1] - b[1], 2) + Math.pow(a[2] - b[2], 2));
+}
+function rgbDist255(hexA, hexB) {
+  const chan = (hex, offset) => parseInt(hex.slice(offset, offset + 2), 16);
+  const dr = chan(hexA, 1) - chan(hexB, 1);
+  const dg = chan(hexA, 3) - chan(hexB, 3);
+  const db = chan(hexA, 5) - chan(hexB, 5);
+  return Math.sqrt(dr * dr + dg * dg + db * db);
+}
+
+check('header bar palettes keep adjacent segments distinct and hold 3:1 contrast', () => {
   const t = __test;
-  const kind = 'sec';
-  const family = t.SECTION_BAR_FAMILY;
-  for (let count = 1; count <= 12; count++) {
-    const colors = t.headerBarColors(kind, family, count);
-    assert.deepStrictEqual(colors, t.headerBarColors(kind, family, count), 'colors must be deterministic');
-    assert.strictEqual(colors.length, count, 'one color per segment');
-    let prev = null;
-    for (let i = 0; i < count; i++) {
-      const tt = count > 1 ? i / (count - 1) : 0.5;
-      const hue = family.hueFrom + (family.hueTo - family.hueFrom) * tt;
-      const sat = family.satFrom + (family.satTo - family.satFrom) * tt;
-      const lig = family.ligFrom + (family.ligTo - family.ligFrom) * tt;
-      assert(colors[i].indexOf('var(--ctxmon-' + kind + '-' + i + ', #') === 0, 'var token pattern missing');
-      const match = colors[i].match(/#([0-9a-f]{6})\)$/);
-      assert(match, 'hex fallback missing');
-      assert.strictEqual(match[1], t.hslToHex(hue, sat, lig).slice(1), 'step must follow the family formula');
-      assert(contrastWith(match[1], '#ffffff') >= 3, 'light card contrast must hold at 3:1');
-      assert(contrastWith(match[1], '#1d1f26') >= 3, 'dark card contrast must hold at 3:1');
-      if (prev !== null) {
-        assert(Math.abs(hue - prev[0]) >= 2, 'hue steps must stay spread');
-        assert(Math.abs(sat - prev[1]) >= 2, 'saturation steps must stay spread');
-        assert(Math.abs(lig - prev[2]) >= 1, 'lightness steps must stay spread');
+  const palette = t.BAR_PALETTE;
+  // Thresholds pin the measured design: the closest adjacent pair keeps 161
+  // RGB distance and CIE dE76 78 across counts 1 to 36, so the assertions
+  // carry a margin and still sit far above the old gradient level (8 RGB /
+  // 4 dE) they replace.
+  let worstDist = Infinity;
+  let worstDE = Infinity;
+  let worstLight = Infinity;
+  let worstDark = Infinity;
+  for (const kind of ['sec', 'tool']) {
+    for (let count = 1; count <= 36; count++) {
+      const colors = t.barColors(kind, palette, count);
+      assert.deepStrictEqual(colors, t.barColors(kind, palette, count), 'colors must be deterministic');
+      assert.strictEqual(colors.length, count, 'one color per segment');
+      let prevHex = null;
+      for (let i = 0; i < count; i++) {
+        assert(colors[i].indexOf('var(--ctxmon-' + kind + '-' + i + ', #') === 0, 'var token pattern missing');
+        const match = colors[i].match(/#([0-9a-f]{6})\)$/);
+        assert(match, 'hex fallback missing');
+        const hex = '#' + match[1];
+        const light = contrastWith(hex, '#ffffff');
+        const dark = contrastWith(hex, '#1d1f26');
+        assert(light >= 3, 'light card contrast must hold at 3:1');
+        assert(dark >= 3, 'dark card contrast must hold at 3:1');
+        worstLight = Math.min(worstLight, light);
+        worstDark = Math.min(worstDark, dark);
+        if (prevHex !== null) {
+          const dist = rgbDist255(prevHex, hex);
+          const de = dE76(prevHex, hex);
+          assert(dist >= 130, 'adjacent segments must stay clearly distinct in RGB distance');
+          assert(de >= 60, 'adjacent segments must stay clearly distinct in CIE dE76');
+          worstDist = Math.min(worstDist, dist);
+          worstDE = Math.min(worstDE, de);
+        }
+        prevHex = hex;
       }
-      prev = [hue, sat, lig];
     }
   }
+  console.log('  palette worst adjacent: RGB dist ' + worstDist.toFixed(1) +
+    ', CIE dE76 ' + worstDE.toFixed(1) +
+    ', contrast ' + worstLight.toFixed(2) + ' light / ' + worstDark.toFixed(2) + ' dark');
   assert.strictEqual(t.hslToHex(0, 100, 50), '#ff0000');
   assert.strictEqual(t.hslToHex(120, 100, 50), '#00ff00');
   assert.strictEqual(t.hslToHex(240, 100, 50), '#0000ff');
   assert.strictEqual(t.hslToHex(270, 100, 50), '#8000ff');
   assert.strictEqual(t.hslToHex(300, 100, 50), '#ff00ff');
-});
-
-check('tools header bar colors spread a categorical wheel and hold 3:1 contrast', () => {
-  const t = __test;
-  const wheel = t.TOOL_BAR_WHEEL;
-  for (let count = 1; count <= 12; count++) {
-    const colors = t.wheelBarColors('tool', wheel, count);
-    assert.deepStrictEqual(colors, t.wheelBarColors('tool', wheel, count), 'colors must be deterministic');
-    assert.strictEqual(colors.length, count, 'one color per segment');
-    let prev = null;
-    for (let i = 0; i < count; i++) {
-      const tt = count > 1 ? i / (count - 1) : 0.5;
-      const hue = (wheel.hueOffset + i * 360 / count) % 360;
-      const sat = wheel.satFrom + (wheel.satTo - wheel.satFrom) * tt;
-      const lum = wheel.lumFrom + (wheel.lumTo - wheel.lumFrom) * tt;
-      const lig = t.solveLightness(hue, sat, lum);
-      assert(colors[i].indexOf('var(--ctxmon-tool-' + i + ', #') === 0, 'var token pattern missing');
-      const match = colors[i].match(/#([0-9a-f]{6})\)$/);
-      assert(match, 'hex fallback missing');
-      const hex = '#' + match[1];
-      assert.strictEqual(match[1], t.hslToHex(hue, sat, lig).slice(1), 'step must follow the wheel formula');
-      assert(contrastWith(hex, '#ffffff') >= 3, 'light card contrast must hold at 3:1');
-      assert(contrastWith(hex, '#1d1f26') >= 3, 'dark card contrast must hold at 3:1');
-      const hexLum = wcagLum(hex);
-      assert(hexLum >= 0.1414 && hexLum <= 0.30, 'relative luminance must stay in the band');
-      assert(Math.abs(hexLum - lum) <= 0.01, 'the lightness solve must land on the luminance target');
-      if (prev !== null) {
-        assert(Math.abs(hue - prev.hue) - 360 / count < 1e-6 && 360 / count - Math.abs(hue - prev.hue) < 1e-6,
-          'adjacent hues must step 360/count around the wheel');
-        const rgbDist = Math.sqrt(
-          Math.pow(parseInt(hex.slice(1, 3), 16) - parseInt(prev.hex.slice(1, 3), 16), 2) +
-          Math.pow(parseInt(hex.slice(3, 5), 16) - parseInt(prev.hex.slice(3, 5), 16), 2) +
-          Math.pow(parseInt(hex.slice(5, 7), 16) - parseInt(prev.hex.slice(5, 7), 16), 2));
-        assert(rgbDist >= 30, 'adjacent wheel steps must stay distinguishable');
-      }
-      prev = { hue: hue, hex: hex };
-    }
-  }
-  // The single segment steps the wheel midpoint at the offset hue.
-  const single = t.wheelBarColors('tool', wheel, 1);
-  assert.strictEqual(single.length, 1, 'one color for one tool');
-  const singleHex = '#' + single[0].match(/#([0-9a-f]{6})\)$/)[1];
-  assert(wcagLum(singleHex) >= 0.1414 && wcagLum(singleHex) <= 0.30, 'the single step stays in the band');
 });
 
 check('tool field extraction, flat and nested', () => {
@@ -679,6 +813,75 @@ check('page renders the single page for the last active session', () => {
   assert(text.indexOf('ctxmon-footer') >= 0, 'footer missing');
   assert(text.indexOf('"details"') < 0, 'nested dropdowns must be gone');
   assert(text.indexOf('SegmentedControl') < 0, 'tab control must be gone');
+});
+
+/** Find the first node of a component type in a shallow tree. Undefined when
+ *  the type is absent. */
+function findNode(node, typeName) {
+  if (node === null || node === undefined || typeof node !== 'object') return undefined;
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      const found = findNode(node[i], typeName);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
+  if (node.type === typeName) return node;
+  return findNode(node.props && node.props.children, typeName);
+}
+
+check('window scaling gate: displayed session equals focused session', () => {
+  const t = __test;
+  const baseQueries = {
+    'hermes-context-monitor:health': {
+      data: { capture_enabled: true, store: { requests: 1, payload_bytes: 10 } },
+      error: null,
+    },
+    'hermes-context-monitor:sessions': { data: sessionsData, error: null },
+    ['hermes-context-monitor:turns:' + SID]: {
+      data: { session_id: SID, turns: [
+        { api_request_id: 'r1', status: 'ok', started_at: 10.0,
+          breakdown: { sequence: [{ role: 'user', chars: 4000 }] } },
+      ] },
+      error: null,
+    },
+    ['hermes-context-monitor:compactions:' + SID]: { data: { compactions: [] }, error: null },
+  };
+  // Displayed session is the focused session: the window size reaches the
+  // attempts panel and every usage bar of the panel.
+  host.state.focusedSessionId.set(SID);
+  globalThis.__CTXMON_QUERIES = Object.assign({}, baseQueries, {
+    ['hermes-context-monitor:breakdown:' + SID]: { data: { context_max: 200000 }, error: null },
+  });
+  let tree = t.ContextMonitorPage();
+  let attemptsNode = findNode(tree, 'AttemptsPanel');
+  assert(attemptsNode !== undefined, 'attempts panel missing');
+  assert.strictEqual(attemptsNode.props.contextMax, 200000,
+    'the focused displayed session scales against the window');
+  let usageNode = findNode(t.AttemptsPanel(attemptsNode.props), 'UsageBar');
+  assert(usageNode !== undefined, 'usage bar missing from the attempts panel');
+  assert.strictEqual(usageNode.props.contextMax, 200000,
+    'the window size reaches the usage bars');
+  // Displayed session differs from the focused session: the window stays out
+  // even though the focused session reports one.
+  host.state.focusedSessionId.set(CHILD_SID);
+  globalThis.__CTXMON_QUERIES['hermes-context-monitor:breakdown:' + CHILD_SID] =
+    { data: { context_max: 50000 }, error: null };
+  tree = t.ContextMonitorPage();
+  attemptsNode = findNode(tree, 'AttemptsPanel');
+  assert(attemptsNode !== undefined, 'attempts panel missing');
+  assert.strictEqual(attemptsNode.props.contextMax, 0,
+    'a pinned other session keeps self-relative bars');
+  usageNode = findNode(t.AttemptsPanel(attemptsNode.props), 'UsageBar');
+  assert.strictEqual(usageNode.props.contextMax, 0,
+    'the usage bars stay self-relative for a pinned other session');
+  // Focused session but no window size: self-relative.
+  host.state.focusedSessionId.set(SID);
+  delete globalThis.__CTXMON_QUERIES['hermes-context-monitor:breakdown:' + SID];
+  tree = t.ContextMonitorPage();
+  attemptsNode = findNode(tree, 'AttemptsPanel');
+  assert.strictEqual(attemptsNode.props.contextMax, 0,
+    'an unknown window keeps self-relative bars');
 });
 
 check('page ships its own theme-aware stylesheet', () => {
