@@ -125,7 +125,9 @@ whole `request` payload becomes a `_truncated` marker, so `tools` and `body`
 arrive empty while `tool_count` and `message_count` survive from agent state.
 The record flags that in the `truncated` column and the Tools panel names it.
 Raise `HERMES_PLUGIN_PAYLOAD_MAX_CHARS` in the gateway environment to lift the
-cap; the cost is a larger hook payload on every call.
+cap; the cost is a larger hook payload on every call. Measured on 2026-12-17:
+the default fired at 133,118 encoded chars and the largest stored payload was
+479,626, so a 5,000,000 cap covers ten times the observed maximum.
 
 ### Storage
 
