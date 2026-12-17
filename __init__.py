@@ -56,6 +56,5 @@ def _open_store(config):
         connection=connection,
         retention_requests=config.get("retention_requests", 500),
         retention_days=config.get("retention_days", 7),
-        max_request_bytes=config.get("max_request_bytes", 1048576),
         max_total_bytes=config.get("max_total_bytes", 524288000),
     )

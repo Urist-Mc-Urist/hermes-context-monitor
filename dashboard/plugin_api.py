@@ -193,7 +193,6 @@ def _open_store() -> Store:
         db_path=db_path,
         retention_requests=_setting_int(settings, "retention_requests", 500),
         retention_days=_setting_int(settings, "retention_days", 7),
-        max_request_bytes=_setting_int(settings, "max_request_bytes", 1048576),
         max_total_bytes=_setting_int(settings, "max_total_bytes", 524288000),
     )
 
@@ -215,7 +214,6 @@ def health():
         "retention": {
             "requests": store.retention_requests,
             "days": store.retention_days,
-            "max_request_bytes": store.max_request_bytes,
             "max_total_bytes": store.max_total_bytes,
         },
         "at": time.time(),

@@ -11,7 +11,6 @@ config_schema:
   capture_enabled: {type: bool, default: true, description: "Register observer hooks and store records"}
   retention_requests: {type: int, default: 500, description: "Max stored requests"}
   retention_days: {type: int, default: 7, description: "Max record age in days"}
-  max_request_bytes: {type: int, default: 1048576, description: "Per-request payload cap"}
   max_total_bytes: {type: int, default: 524288000, description: "Total stored payload bytes cap"}
   redact_enabled: {type: bool, default: true, description: "Pattern redaction pass over stored content"}
   refetch_busy_ms: {type: int, default: 5000, description: "Busy poll floor for the desktop page"}

@@ -123,9 +123,9 @@ worker thread: queue -> store write (SQLite) -> socket broadcast
   non-bundled builds.
 - Retention prunes on write. Defaults keep 500 requests or 7 days, whichever
   binds first. `max_total_bytes` caps stored payload bytes at 500 MiB, pruned
-  oldest-first. One request stores at most 1 MiB. Larger payloads store
-  truncated with a `truncated` flag.
-- The cap reserves room for the sections column on every path.
+  oldest-first. Payloads store whole. No per-request cap prunes a record.
+- A legacy `truncated` column stays in the schema at 0. Rows written before
+  the cap removal may carry 1.
 - The db file is chmod 0600 at init, best-effort.
 - Clear wipes the tables and runs VACUUM after the transaction so freed pages
   leave the file.
@@ -310,7 +310,6 @@ can nest subagent children and chain compaction lineages.
 | Failure | Behavior |
 |---|---|
 | Hook callback raises | Caught, logged once, agent loop unaffected |
-| Payload over the size cap | Stored truncated with a flag |
 | Gateway restart | In-memory ring lost, SQLite history intact |
 | Plugin disabled | No capture, desktop half shows breakdown numbers plus a notice |
 | Backend unreachable | Page shows breakdown numbers plus a notice, no crash |
@@ -328,7 +327,6 @@ can nest subagent children and chain compaction lineages.
 | `capture_enabled` | true | Register hooks and store records |
 | `retention_requests` | 500 | Max stored requests |
 | `retention_days` | 7 | Max record age in days |
-| `max_request_bytes` | 1048576 | Per-request payload cap |
 | `max_total_bytes` | 524288000 | Total stored payload bytes cap, 500 MiB |
 | `redact_enabled` | true | Pattern redaction pass |
 | `refetch_busy_ms` | 5000 | Busy poll floor |
@@ -340,7 +338,7 @@ can nest subagent children and chain compaction lineages.
 | Layer | Method |
 |---|---|
 | Classifier | pytest: marker table, unknown prompts, empty prompt |
-| Store | pytest: write, read, prune, FTS fallback, size cap, total cap |
+| Store | pytest: write, read, prune, FTS fallback, whole-payload storage, total cap |
 | Capture | pytest: fake hook payloads, fail-open on raise, queue overflow, usage merge |
 | Capture latency | pytest microbenchmark, 5 ms threshold |
 | API | pytest: router handlers with the FastAPI stub pattern, profile scope, websocket route |
@@ -365,3 +363,17 @@ directories and fake payloads. A test never reads a live session database.
 
 The capabilities block declares the registered hooks and nothing else: no
 tools, no middleware, no env vars.
+
+## Delta
+
+2026-12-17: the summary band keeps the context percent and window KPIs. They
+read live once a turn has run, so they stay. The tools and sections
+header bars already render null when the capture carries no rows; a harness check now locks that in so a stale bar can never survive a switch to
+a request without tools. The per-request payload cap is removed. A live
+session stored 865,430 chars of messages, which left no room for the 30 tool
+schemas, so the cap dropped them and the Tools panel stayed empty while the
+rows still read 30 tools. Nothing is pruned to fit a per-request cap
+anymore: payloads store whole. Retention and the total-bytes cap still prune
+whole records, and the footer shows stored size with a clear control. A legacy
+record the old cap trimmed keeps its flag, and the messages panel names the
+gap between the stored rows and the hook count.

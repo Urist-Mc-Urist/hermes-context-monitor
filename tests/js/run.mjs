@@ -960,6 +960,10 @@ check('panels render titles and counts, no nested dropdowns', () => {
   assert.strictEqual(toolsTree.props.headerBar.props.segments.length, 1, 'one segment per tool');
   assert.strictEqual(toolsTree.props.headerBar.props.segments[0].label, 'terminal', 'tool name missing from the header bar');
   assert.strictEqual(toolsTree.props.headerBar.props.segments[0].percent, 100, 'largest schema fills the bar');
+  // The bars clear when the capture carries no rows, so switching from a
+  // request with tools to one without never leaves the old bar behind.
+  assert.strictEqual(t.ToolsPanel({ detail: { tools: [] } }).props.headerBar, null, 'the tools bar clears on an empty capture');
+  assert.strictEqual(t.SectionsPanel({ detail: { sections: [] } }).props.headerBar, null, 'the sections bar clears on an empty capture');
   assert(toolsTree.props.headerBar.props.segments[0].color.indexOf('var(--ctxmon-tool-0, #') === 0, 'tool hue family token missing');
   const messages = JSON.stringify(t.MessagesPanel({ detail: detail }));
   assert(messages.indexOf('Messages') >= 0, 'messages title missing');
@@ -1643,6 +1647,7 @@ check('summary band names both sessions and shows KPIs', () => {
   assert(text.indexOf('Other session') >= 0, 'displayed session name missing');
   assert(text.indexOf('20%') >= 0, 'context percent missing');
   assert(text.indexOf('4k / 20k') >= 0, 'window missing');
+  assert(text.indexOf('model') >= 0, 'the model KPI stays');
   assert(text.indexOf('"2"') >= 0, 'attempts count missing');
   assert(text.indexOf('polyline') >= 0, 'sparkline missing');
   assert(text.indexOf('growth') >= 0, 'sparkline label missing');

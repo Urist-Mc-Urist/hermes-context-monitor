@@ -432,7 +432,7 @@ def test_health_payload_full_shape(api):
     assert payload["refetch_busy_ms"] == 5000
     for key in ("schema_version", "requests", "payload_bytes", "fts_active"):
         assert key in payload["store"]
-    for key in ("requests", "days", "max_request_bytes", "max_total_bytes"):
+    for key in ("requests", "days", "max_total_bytes"):
         assert key in payload["retention"]
     assert "at" in payload
 

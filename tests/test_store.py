@@ -1,4 +1,4 @@
-"""Store tests: write, read, prune, FTS fallback, size cap, total cap."""
+"""Store tests: write, read, prune, FTS fallback, whole-payload storage, total cap."""
 
 import json
 import sqlite3
@@ -103,45 +103,51 @@ def test_usage_merge(tmp_path):
     assert record["usage"]["prompt_tokens"] == 123
 
 
-def test_size_cap_truncates(tmp_path):
-    store = make_store(tmp_path, max_request_bytes=300)
+def test_large_prompt_stored_whole(tmp_path):
+    """No per-request cap: a big prompt stores in full, untruncated."""
+    store = make_store(tmp_path)
     store.insert(sample_record(system_prompt="y" * 5000, messages=[], tools=[]))
     record = store.get("req-1")
-    assert record["truncated"] == 1
-    assert record["system_prompt"].endswith("[truncated]")
-    assert record["stored_payload_bytes"] <= 300
+    assert record["truncated"] == 0
+    assert record["system_prompt"] == "y" * 5000
 
 
-def test_size_cap_trims_messages(tmp_path):
-    store = make_store(tmp_path, max_request_bytes=2000)
+def test_large_message_set_stored_whole(tmp_path):
+    """No per-request cap: every message survives the write."""
+    store = make_store(tmp_path)
     contents = [("m%02d" % i) + "x" * 495 for i in range(20)]
     messages = [{"role": "user", "content": content} for content in contents]
     store.insert(sample_record(messages=messages, tools=[]))
     record = store.get("req-1")
-    assert record["truncated"] == 1
-    assert record["stored_payload_bytes"] <= 2000
-    kept = record["messages"]
-    assert 0 < len(kept) < len(messages)
-    assert kept[-1]["content"] == contents[-1]
+    assert record["truncated"] == 0
+    assert record["messages"] == messages
 
 
 def test_byte_caps_measure_utf8(tmp_path):
-    store = make_store(tmp_path, max_request_bytes=100000)
+    store = make_store(tmp_path)
     store.insert(sample_record(system_prompt="字" * 1000, messages=[]))
     record = store.get("req-1")
     # 1000 CJK chars are 3000 UTF-8 bytes. Character counting undercounts 3x.
     assert record["stored_payload_bytes"] >= 3000
 
 
-def test_byte_cap_enforced_with_cjk(tmp_path):
-    store = make_store(tmp_path, max_request_bytes=500)
+def test_cjk_payload_stored_whole(tmp_path):
+    """No per-request cap: CJK prompts store byte-exact and complete."""
+    store = make_store(tmp_path)
     store.insert(sample_record(system_prompt="字" * 1000, messages=[], tools=[]))
     record = store.get("req-1")
-    assert record["truncated"] == 1
-    assert record["stored_payload_bytes"] <= 500
-    # Byte-exact bound. A character-counting trim would store ~480 chars,
-    # about 1440 bytes, and fail this assertion.
-    assert len(record["system_prompt"].encode("utf-8")) <= 500
+    assert record["truncated"] == 0
+    assert record["system_prompt"] == "字" * 1000
+
+
+def test_sections_stored_with_full_payload(tmp_path):
+    """The sections column duplicates prompt text and still stores in full."""
+    store = make_store(tmp_path)
+    prompt = "# Project Context\n" + "r" * 450
+    store.insert(sample_record(system_prompt=prompt, messages=[], tools=[]))
+    record = store.get("req-1")
+    assert record["system_prompt"] == prompt
+    assert record["truncated"] == 0
 
 
 def test_same_rid_reinsert_dedupes_fts(tmp_path):
@@ -158,15 +164,6 @@ def test_same_rid_reinsert_dedupes_fts(tmp_path):
     finally:
         conn.close()
     assert count == 1
-
-
-def test_sections_count_toward_cap(tmp_path):
-    """The sections column duplicates prompt text; the cap counts it."""
-    store = make_store(tmp_path, max_request_bytes=1000)
-    prompt = "# Project Context\n" + "r" * 450
-    store.insert(sample_record(system_prompt=prompt, messages=[], tools=[]))
-    record = store.get("req-1")
-    assert record["stored_payload_bytes"] <= 1000
 
 
 def test_search_dedupes_legacy_fts_rows(tmp_path):

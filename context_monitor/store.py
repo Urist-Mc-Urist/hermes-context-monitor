@@ -61,42 +61,6 @@ UPDATABLE_FIELDS = (
 )
 
 
-def _byte_prefix(text, budget):
-    """Largest prefix of text whose UTF-8 encoding fits budget bytes."""
-    if budget <= 0:
-        return ""
-    if len(text.encode("utf-8")) <= budget:
-        return text
-    low, high = 0, len(text)
-    while low < high:
-        mid = (low + high + 1) // 2
-        if len(text[:mid].encode("utf-8")) <= budget:
-            low = mid
-        else:
-            high = mid - 1
-    return text[:low]
-
-
-def _largest_fit(messages, payload, size, sections_len, cap):
-    """Most recent message count that fits the cap with an empty prompt.
-
-    The probe empties system_prompt and reserves the sections column plus
-    the truncation suffix, so the caller can always finish the trim.
-    """
-    suffix = len("\n[truncated]".encode("utf-8"))
-    probe = dict(payload)
-    probe["system_prompt"] = ""
-    low, high = 0, len(messages)
-    while low < high:
-        mid = (low + high + 1) // 2
-        probe["messages"] = messages[len(messages) - mid:]
-        if size(probe) + sections_len + suffix <= cap:
-            low = mid
-        else:
-            high = mid - 1
-    return low
-
-
 def _content_chars(content):
     """Content char count, mirroring the UI message counter.
 
@@ -186,13 +150,12 @@ class Store:
     """One request record per API attempt, with a sessions index."""
 
     def __init__(self, db_path=None, connection=None, *, retention_requests=500,
-                 retention_days=7, max_request_bytes=1048576, max_total_bytes=524288000,
+                 retention_days=7, max_total_bytes=524288000,
                  use_fts=True, busy_timeout_ms=5000):
         self.db_path = str(db_path) if db_path else None
         self._connection = connection
         self.retention_requests = max(1, int(retention_requests))
         self.retention_days = max(1, int(retention_days))
-        self.max_request_bytes = max(1, int(max_request_bytes))
         self.max_total_bytes = max(1, int(max_total_bytes))
         self.busy_timeout_ms = max(0, int(busy_timeout_ms))
         self._use_fts = bool(use_fts) and self.db_path is not None
@@ -291,7 +254,7 @@ class Store:
     # -- writes ------------------------------------------------------------
 
     def insert(self, record):
-        """Store one record. Enforces the per-request cap, prunes after write."""
+        """Store one record whole. Prunes after write."""
         rid = record.get("api_request_id") or ""
         if not rid:
             raise ValueError("record without api_request_id")
@@ -303,7 +266,6 @@ class Store:
         }
         sections_value = record.get("sections") or []
         sections = json.dumps(sections_value)
-        payload, truncated = self._fit_payload(payload, len(sections.encode("utf-8")))
         system_prompt = payload.get("system_prompt") or ""
         encoded = {key: json.dumps(value) for key, value in payload.items()
                    if key != "system_prompt"}
@@ -351,7 +313,7 @@ class Store:
             "child_session_id": record.get("child_session_id"),
             "child_subagent_id": record.get("child_subagent_id"),
             "child_role": record.get("child_role"),
-            "truncated": 1 if truncated else 0,
+            "truncated": 0,
             "stored_payload_bytes": payload_bytes,
         }
         columns = [name.split(" ")[0] for name in REQUEST_COLUMNS]
@@ -444,44 +406,6 @@ class Store:
                  record.get("after_tokens"), record.get("messages_removed"),
                  record.get("at") or time.time()))
         return None
-
-    def _fit_payload(self, payload, sections_len=0):
-        """Enforce the per-request byte cap. Drops body, then tools, then trims.
-
-        system_prompt counts as raw text, the other groups count as JSON.
-        All sizes measure UTF-8 bytes, so non-ASCII content cannot smuggle
-        real disk use past the cap. sections_len reserves room for the
-        sections column so the stored total never exceeds the cap.
-        """
-        def size(items):
-            total = len((items.get("system_prompt") or "").encode("utf-8"))
-            for key, value in items.items():
-                if key != "system_prompt":
-                    total += len(json.dumps(value).encode("utf-8"))
-            return total
-
-        payload = dict(payload)
-        if size(payload) + sections_len <= self.max_request_bytes:
-            return payload, False
-        payload["body"] = None
-        if size(payload) + sections_len <= self.max_request_bytes:
-            return payload, True
-        payload["tools"] = []
-        if size(payload) + sections_len <= self.max_request_bytes:
-            return payload, True
-        # Keep the newest messages that fit, then trim the prompt to the rest.
-        messages = payload.get("messages") or []
-        keep = _largest_fit(messages, payload, size, sections_len,
-                            self.max_request_bytes)
-        payload["messages"] = messages[len(messages) - keep:]
-        others = {key: value for key, value in payload.items()
-                  if key != "system_prompt"}
-        budget = (self.max_request_bytes - size(others)
-                  - len("\n[truncated]".encode("utf-8")) - sections_len)
-        payload["system_prompt"] = (
-            _byte_prefix(payload.get("system_prompt") or "", budget)
-            + "\n[truncated]")
-        return payload, True
 
     def _searchable_text(self, record, payload):
         parts = [payload.get("system_prompt") or ""]

@@ -63,7 +63,6 @@ Set under `plugins.entries.hermes-context-monitor.settings` in config.yaml.
 | `capture_enabled` | true | Register hooks and store records |
 | `retention_requests` | 500 | Max stored requests |
 | `retention_days` | 7 | Max record age in days |
-| `max_request_bytes` | 1048576 | Per-request payload cap |
 | `max_total_bytes` | 524288000 | Total stored payload bytes cap |
 | `redact_enabled` | true | Pattern redaction pass |
 | `refetch_busy_ms` | 5000 | Busy poll floor for the desktop page |

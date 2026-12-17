@@ -1582,17 +1582,29 @@ function ToolsPanel(props) {
 }
 
 /** Messages in the request. Each row carries a role chip tinted by role.
- *  Clicking a row expands the message content in place. */
+ *  Clicking a row expands the message content in place. When the per-request
+ *  cap trimmed the history, sentCount carries the hook's pre-trim count and
+ *  a muted line names the gap so the panel never disagrees with the row. */
 function MessagesPanel(props) {
   const messages = (props.detail && props.detail.messages) || [];
   const [openKey, setOpenKey] = useState(null);
+  const sentCount = typeof props.sentCount === "number" ? props.sentCount : null;
+  const trimmed = sentCount !== null && messages.length < sentCount;
   return _jsx(Panel, {
     className: "ctxmon-area-messages",
     icon: "person",
     title: "Messages",
     trailing: messages.length ? String(messages.length) : "none",
-    children: messages.length
-      ? _jsx("div", { className: "ctxmon-rowlist", children: messages.map((message, index) => {
+    children: [
+      trimmed
+        ? _jsx("div", {
+            className: "ctxmon-muted",
+            children: messages.length + " of " + sentCount
+              + " messages stored, the per-request cap trimmed the rest.",
+          })
+        : null,
+      messages.length
+        ? _jsx("div", { className: "ctxmon-rowlist", children: messages.map((message, index) => {
           const key = String(index);
           const open = key === openKey;
           const toolCalls = message && Array.isArray(message.tool_calls) ? message.tool_calls.length : 0;
@@ -1614,6 +1626,7 @@ function MessagesPanel(props) {
           ] }, key);
         }) })
       : _jsx("div", { className: "ctxmon-muted", children: "No messages in this capture." }),
+    ],
   });
 }
 
@@ -2269,6 +2282,9 @@ function ContextMonitorPage() {
   // it belongs to the selected session.
   const ridInTurns = selectedRid && turns.some((turn) => turn.api_request_id === selectedRid);
   const effectiveRid = ridInTurns ? selectedRid : (turns.length ? turns[turns.length - 1].api_request_id : null);
+  const selectedTurn = turns.filter(function (turn) {
+    return turn.api_request_id === effectiveRid;
+  })[0] || null;
   const detailQ = useQuery({
     queryKey: [...PREFIX, "request", effectiveRid],
     queryFn: () => apiRequest(effectiveRid),
@@ -2382,7 +2398,11 @@ function ContextMonitorPage() {
       }),
       _jsx(SectionsPanel, { key: detailKey, detail: detailQ.data }),
       _jsx(ToolsPanel, { key: detailKey, detail: detailQ.data }),
-      _jsx(MessagesPanel, { key: detailKey, detail: detailQ.data }),
+      _jsx(MessagesPanel, {
+        key: detailKey,
+        detail: detailQ.data,
+        sentCount: selectedTurn ? selectedTurn.message_count : null,
+      }),
       _jsx(CompactionsPanel, {
         compactionsQ: compactionsQ,
         key: "compactions-" + (sessionId || "none"),

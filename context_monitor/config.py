@@ -9,7 +9,6 @@ DEFAULTS = {
     "capture_enabled": True,
     "retention_requests": 500,
     "retention_days": 7,
-    "max_request_bytes": 1048576,
     "max_total_bytes": 524288000,
     "redact_enabled": True,
     "refetch_busy_ms": 5000,
