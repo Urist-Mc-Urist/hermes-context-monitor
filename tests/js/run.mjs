@@ -914,6 +914,13 @@ check('page ships its own theme-aware stylesheet', () => {
   assert(panelLines[0].indexOf('min-width: 340px') >= 0, 'panel min width 340 missing');
   assert(panelLines[0].indexOf('max-width: 520px') >= 0, 'panel max width 520 missing');
   assert(panelLines[0].indexOf('max-height: 440px') >= 0, 'panel max height 440 missing');
+  // Rows stretch to the panel width minus their indent. An explicit full
+  // width plus an indent margin overruns the panel (wave 21 operator report).
+  const prowLines = css.split('\n').filter(function (line) {
+    return line.indexOf('.ctxmon-prow {') === 0;
+  });
+  assert.strictEqual(prowLines.length, 1, 'one picker row rule');
+  assert(prowLines[0].indexOf('width: 100%') === -1, 'row must stretch, not carry an explicit width');
 });
 
 check('panels render titles and counts, no nested dropdowns', () => {
