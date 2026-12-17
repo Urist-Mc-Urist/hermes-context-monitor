@@ -22,11 +22,10 @@ The host caps the hook request payload at 50,000 encoded chars by default
 kwargs copy drop. The system prompt and messages survive, because the host
 sends them as their own hook fields. An affected record sets a `truncated`
 flag. The Tools panel shows which schemas are missing.
-
-Measured on 2026-12-17: the cap fired at 133,118 encoded chars, and the
-largest stored payload was 479,626. The command below writes a systemd
-drop-in for the gateway unit, reloads, and restarts it. The restart
-interrupts live agent sessions, so run it when no turn is mid-flight.
+ 
+The command below writes a systemd drop-in for the gateway unit, reloads, 
+and restarts it. The restart interrupts live agent sessions, so run it when 
+no turn is mid-flight.
 
 ```bash
 mkdir -p ~/.config/systemd/user/hermes-gateway.service.d \
