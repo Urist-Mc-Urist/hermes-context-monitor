@@ -1577,7 +1577,9 @@ function ToolsPanel(props) {
             open ? _jsx("pre", { className: "ctxmon-pre", children: JSON.stringify(tool, null, 2) }) : null,
           ] }, key);
         }) })
-      : _jsx("div", { className: "ctxmon-muted", children: "No tool schemas in this capture." }),
+      : _jsx("div", { className: "ctxmon-muted", children: (props.detail && props.detail.tool_count) > 0
+          ? "The host capped the hook payload, so the schemas were not captured. The attempt row still shows what was sent."
+          : "No tool schemas in this capture." }),
   });
 }
 

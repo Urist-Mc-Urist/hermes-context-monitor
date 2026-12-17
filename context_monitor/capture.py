@@ -244,6 +244,11 @@ class CaptureSink:
         record["messages"] = kwargs.get("request_messages") or []
         record["tools"] = (body or {}).get("tools") or []
         record["body"] = body
+        # The host swaps the whole request payload for a _truncated marker
+        # once it exceeds HERMES_PLUGIN_PAYLOAD_MAX_CHARS. Name the gap so
+        # the panel can explain an empty tools list against a tool_count row.
+        record["hook_capped"] = bool(
+            isinstance(request, dict) and request.get("_truncated"))
         links = self._links.get(record.get("session_id"))
         if links:
             record.update(links)

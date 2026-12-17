@@ -61,6 +61,17 @@ def test_pre_builds_full_record(tmp_path):
     assert record["status"] == "pending"
 
 
+def test_host_capped_request_flags_record(tmp_path):
+    """The host swaps the request payload for a marker over its char cap."""
+    sink, store = make_sink(tmp_path)
+    sink.on_pre_api_request(**fake_pre_kwargs(
+        request={"_truncated": True, "original_type": "dict", "preview": "x"}))
+    sink.flush()
+    record = store.get("req-1")
+    assert record["tools"] == []
+    assert record["truncated"] == 1
+
+
 def test_sections_computed_at_write_time(tmp_path):
     sink, store = make_sink(tmp_path)
     sink.on_pre_api_request(**fake_pre_kwargs(

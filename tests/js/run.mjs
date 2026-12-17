@@ -964,6 +964,10 @@ check('panels render titles and counts, no nested dropdowns', () => {
   // request with tools to one without never leaves the old bar behind.
   assert.strictEqual(t.ToolsPanel({ detail: { tools: [] } }).props.headerBar, null, 'the tools bar clears on an empty capture');
   assert.strictEqual(t.SectionsPanel({ detail: { sections: [] } }).props.headerBar, null, 'the sections bar clears on an empty capture');
+  const cappedTools = JSON.stringify(t.ToolsPanel({ detail: { tools: [], tool_count: 30 } }));
+  assert(cappedTools.indexOf('host capped the hook payload') >= 0, 'the capped note names the host cap');
+  const plainTools = JSON.stringify(t.ToolsPanel({ detail: { tools: [], tool_count: 0 } }));
+  assert(plainTools.indexOf('No tool schemas in this capture.') >= 0, 'the empty note stays for a zero-tool capture');
   assert(toolsTree.props.headerBar.props.segments[0].color.indexOf('var(--ctxmon-tool-0, #') === 0, 'tool hue family token missing');
   const messages = JSON.stringify(t.MessagesPanel({ detail: detail }));
   assert(messages.indexOf('Messages') >= 0, 'messages title missing');

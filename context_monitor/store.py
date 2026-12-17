@@ -313,7 +313,7 @@ class Store:
             "child_session_id": record.get("child_session_id"),
             "child_subagent_id": record.get("child_subagent_id"),
             "child_role": record.get("child_role"),
-            "truncated": 0,
+            "truncated": 1 if record.get("hook_capped") else 0,
             "stored_payload_bytes": payload_bytes,
         }
         columns = [name.split(" ")[0] for name in REQUEST_COLUMNS]

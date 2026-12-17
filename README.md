@@ -76,8 +76,7 @@ Gates, in order:
 hermes plugins validate . --install-deps
 ```
 
-See `docs/DESIGN.md` for the design and `docs/SUBMISSION.md` for the
-marketplace submission steps. The catalog entry lives at
+See `docs/DESIGN.md` for the design. The catalog entry lives at
 `catalog/context-monitor.yaml`.
 
 ## License

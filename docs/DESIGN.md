@@ -124,8 +124,11 @@ worker thread: queue -> store write (SQLite) -> socket broadcast
 - Retention prunes on write. Defaults keep 500 requests or 7 days, whichever
   binds first. `max_total_bytes` caps stored payload bytes at 500 MiB, pruned
   oldest-first. Payloads store whole. No per-request cap prunes a record.
-- A legacy `truncated` column stays in the schema at 0. Rows written before
-  the cap removal may carry 1.
+- The `truncated` column marks a capture that did not arrive whole: rows the
+  old per-request cap trimmed, or rows where the host swapped the hook request
+  payload for a `_truncated` marker once it passed
+  HERMES_PLUGIN_PAYLOAD_MAX_CHARS, 50,000 chars by default. New captures set
+  it from the marker.
 - The db file is chmod 0600 at init, best-effort.
 - Clear wipes the tables and runs VACUUM after the transaction so freed pages
   leave the file.
@@ -310,6 +313,7 @@ can nest subagent children and chain compaction lineages.
 | Failure | Behavior |
 |---|---|
 | Hook callback raises | Caught, logged once, agent loop unaffected |
+| Host hook payload over its char cap | Request body and tools arrive as a marker; the record flags truncated and the Tools panel names the gap |
 | Gateway restart | In-memory ring lost, SQLite history intact |
 | Plugin disabled | No capture, desktop half shows breakdown numbers plus a notice |
 | Backend unreachable | Page shows breakdown numbers plus a notice, no crash |
@@ -376,4 +380,6 @@ rows still read 30 tools. Nothing is pruned to fit a per-request cap
 anymore: payloads store whole. Retention and the total-bytes cap still prune
 whole records, and the footer shows stored size with a clear control. A legacy
 record the old cap trimmed keeps its flag, and the messages panel names the
-gap between the stored rows and the hook count.
+gap between the stored rows and the hook count. The host's own hook payload
+cap, 50,000 chars by default, can still drop the body and tools on long
+histories; the record flags that and the Tools panel names it.
