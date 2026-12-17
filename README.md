@@ -1,59 +1,85 @@
 # Hermes Context Monitor
 
-A Hermes Desktop plugin that shows exactly what is sent to the model on every
-turn: the full system prompt, every tool schema, every message, with per-section
-token accounting. Capture runs through the public observer hooks, storage stays
-on the local machine, and the UI is native to the desktop app.
+A Hermes Desktop plugin that shows exactly what each turn sent to the model:
+the full system prompt, every tool schema, every message, and the provider's
+outcome, with per-section token accounting. Capture runs through the public
+observer hooks, storage stays on the local machine, and the interface is
+native to the desktop app.
 
-Status: implemented. Capture backend, dashboard API, and desktop UI are built
-and gated. See `docs/DESIGN.md` for the design and `docs/SUBMISSION.md` for
-the marketplace submission steps. The catalog entry lives at
-`catalog/context-monitor.yaml`.
+![Context Monitor desktop page](docs/ui.png)
 
-## Features
+## Capture
 
-- Exact request capture on every provider attempt, including retries,
-  auxiliary calls, and subagent sessions.
-- Section-level breakdown of the system prompt with token estimates.
-- Tool and message views with sizes and expandable raw content.
-- A single page that fills the viewport on a fixed panel grid. It opens on
-  the last active session, and the page itself never scrolls above 1100px.
-  Conversation titles label sessions when the host exposes them. A summary
-  band carries the live context KPIs and a token growth sparkline. Every
-  attempt row carries its facts inline with a status dot and a token delta.
-  Sections and tools panels carry a header share bar, each row a thin ribbon,
-  and search opens as an overlay.
-- Each attempt row carries a color-coded token usage bar that renders the
-  ordered message breakdown by role.
+Every provider attempt, including retries, auxiliary calls, and subagent
+sessions. Each record stores the identity fields, the system prompt, the tool
+schemas, the ordered messages, the usage and finish reason, the provider error
+text on failure, and a per-role token breakdown. Response text is never
+captured.
+
+## Panels
+
+- A summary band with live context KPIs and a token growth sparkline.
+- An attempt list: numbered rows with timestamp, status dot, token delta, and
+  a color-coded usage bar that breaks the request into prompt, tools, user,
+  assistant, tool results, and other.
+- A system prompt panel: classified sections with char counts and estimated
+  tokens, a header share bar, and a ribbon per row.
+- A tools panel: every schema sent, sized and colored, expandable to raw JSON.
+- A messages panel: role, size, and expandable raw content.
 - A compactions panel: what was compacted, tokens before and after, and
   messages removed.
-- The raw capture panel carries a copy button that puts the record JSON on
-  the clipboard.
-- Live category numbers from the core breakdown RPC, even before the first
-  capture lands.
+- A raw capture panel with a copy button that puts the record JSON on the
+  clipboard.
+- Full-text search over retained captures, opened as an overlay.
 
 ## Privacy
 
-Local storage only. This plugin makes no network calls. Telemetry stays off.
-Credential access stays out. Stored content passes a pattern redaction pass
-by default. Retention caps bound disk growth, and a clear action is one user
-gesture. See docs/DESIGN.md.
+Local storage only. The network, telemetry, third-party services,
+credentials, shell, and self-updater all stay out. Stored content passes a
+pattern redaction pass by default, and a credential-shaped dict key is
+redacted even when it matches no pattern. The db file is owner-only.
+Retention caps bound disk growth, and clear is one user gesture.
 
 Disclosure: reads and stores conversation content, system prompts, tool
 schemas, model and provider metadata, provider error text, and session ids
-locally. No external services, no credentials, no shell, no self-updater.
+locally.
 
 ## Install
-
-Not published yet. Development install:
 
 ```bash
 cp -r . ~/.hermes/plugins/hermes-context-monitor
 hermes plugins enable hermes-context-monitor
 ```
 
-Then enable the Desktop half in Settings, then Plugins, and open the
-Context Monitor page.
+Then enable the Desktop half in Settings, then Plugins, and open the Context
+Monitor page.
+
+## Configuration
+
+Set under `plugins.entries.hermes-context-monitor.settings` in config.yaml.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `capture_enabled` | true | Register hooks and store records |
+| `retention_requests` | 500 | Max stored requests |
+| `retention_days` | 7 | Max record age in days |
+| `max_request_bytes` | 1048576 | Per-request payload cap |
+| `max_total_bytes` | 524288000 | Total stored payload bytes cap |
+| `redact_enabled` | true | Pattern redaction pass |
+| `refetch_busy_ms` | 5000 | Busy poll floor for the desktop page |
+
+## Development
+
+Gates, in order:
+
+```bash
+/usr/bin/python3 -m pytest tests -q
+hermes plugins validate . --install-deps
+```
+
+See `docs/DESIGN.md` for the design and `docs/SUBMISSION.md` for the
+marketplace submission steps. The catalog entry lives at
+`catalog/context-monitor.yaml`.
 
 ## License
 

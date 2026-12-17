@@ -136,12 +136,11 @@ def _section_chars(section):
 def _derive_breakdown(system_prompt, messages, tools, sections):
     """Per-request content char counts for the UI breakdown bar.
 
-    The frozen rule lives in docs/PLAN.md, wave 13. Sections come from the
-    stored sections column, so insert and the one-shot backfill agree.
-    Wave 17 adds the ordered sequence: one {role, chars} entry per stored
-    message, in stored order. When a system prompt exists but the message
-    list does not start with a system message, a system entry is prepended
-    once, so the prompt is never double counted.
+    Sections come from the stored sections column, so insert and the one-shot
+    backfill agree. The ordered sequence holds one {role, chars} entry per
+    stored message, in stored order. When a system prompt exists but the
+    message list does not start with a system message, a system entry is
+    prepended once, so the prompt is never double counted.
     """
     system_chars = len(system_prompt or "")
     memory_chars = sum(_section_chars(section) for section in sections or []
