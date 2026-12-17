@@ -115,7 +115,7 @@ const PLUGIN_CSS = `
 .ctxmon-picker-trigger:hover { background: var(--chrome-action-hover); }
 .ctxmon-picker-trigger-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .ctxmon-picker-trigger-count { flex: none; color: var(--ui-text-tertiary); font-size: 0.6875rem; }
-.ctxmon-picker-panel { position: absolute; top: calc(100% + 4px); left: 0; z-index: 25; display: flex; flex-direction: column; gap: 2px; min-width: 280px; max-width: 360px; max-height: 320px; overflow-y: auto; border: 1px solid var(--dt-border); border-radius: 8px; background: var(--ui-bg-elevated, var(--ui-bg-card)); padding: 4px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25); color-scheme: light; }
+.ctxmon-picker-panel { position: absolute; top: calc(100% + 4px); left: 0; z-index: 25; display: flex; flex-direction: column; gap: 2px; min-width: 340px; max-width: 520px; max-height: 440px; overflow-y: auto; border: 1px solid var(--dt-border); border-radius: 8px; background: var(--ui-bg-elevated, var(--ui-bg-card)); padding: 4px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25); color-scheme: light; }
 .ctxmon-prow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; width: 100%; padding: 4px 8px; border: 1px solid transparent; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 0.75rem; text-align: left; cursor: pointer; min-width: 0; }
 .ctxmon-prow-member { background: color-mix(in srgb, var(--ui-purple, #9e94d5) 7%, transparent); }
 .ctxmon-prow-child { background: color-mix(in srgb, var(--ui-blue, #0053fd) 8%, transparent); }

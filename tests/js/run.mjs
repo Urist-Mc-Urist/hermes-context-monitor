@@ -905,6 +905,15 @@ check('page ships its own theme-aware stylesheet', () => {
   assert(css.indexOf('.ctxmon-segtip') >= 0, 'segment tooltip rule missing');
   assert(css.indexOf('.ctxmon-headerbar') >= 0, 'header bar rule missing');
   assert(css.indexOf('.ctxmon-ribbon') >= 0, 'row ribbon rule missing');
+  // The picker panel carries generous sizing so grouped rows read without
+  // truncation (wave 20 operator note).
+  const panelLines = css.split('\n').filter(function (line) {
+    return line.indexOf('.ctxmon-picker-panel {') === 0;
+  });
+  assert.strictEqual(panelLines.length, 1, 'one picker panel rule');
+  assert(panelLines[0].indexOf('min-width: 340px') >= 0, 'panel min width 340 missing');
+  assert(panelLines[0].indexOf('max-width: 520px') >= 0, 'panel max width 520 missing');
+  assert(panelLines[0].indexOf('max-height: 440px') >= 0, 'panel max height 440 missing');
 });
 
 check('panels render titles and counts, no nested dropdowns', () => {
